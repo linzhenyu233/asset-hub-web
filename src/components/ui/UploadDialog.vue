@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { adminAssetApi } from '../../api'
 import type { AssetType, CategoryCode } from '../../api/types'
 import { makeRequestId, runUpload } from '../../composables/useUpload'
@@ -89,8 +89,6 @@ watch(
   (open) => {
     if (!open) return
     reset()
-    // 点上传就直接弹系统选文件窗口
-    if (canPick.value) nextTick(() => fileInput.value?.click())
   },
 )
 

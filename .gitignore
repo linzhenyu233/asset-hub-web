@@ -12,6 +12,9 @@ coverage
 .env.*.local
 *.local
 
+# ---------- 后端契约快照（与后端发布版本绑定，不入库） ----------
+docs/openapi.json
+
 # ---------- 日志 ----------
 logs
 *.log

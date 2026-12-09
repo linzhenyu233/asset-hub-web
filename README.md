@@ -3,7 +3,7 @@
 独立于 `Media-hub` 的新数据中台前端，对接「图片视频素材中台 API」v3.5.0。
 只负责页面与接口调用，**不含后端实现**。以总部管理端为主，并提供「员工视角」预览页（`/assets/:id`）。
 
-- 接口规范：`docs/openapi.json`（v3.5.0，来源 `https://dssczt.shininghouse.vip/go/sczt/v1/api-docs`）
+- 接口规范：`docs/openapi.json`（v3.5.0，来源 `https://dssczt.shininghouse.vip/go/sczt/v1/api-docs`，**不入库**，需本地从该地址导出；契约检查依赖它）
 - 管理业务接口统一在 `/api/dssczt/...`（登录、身份、退出与员工端、文件票据仍为原路径）
 - 设计令牌：源自 Ardot 文件 734820516311557 导出的 `tokens.json`，已落到 `tailwind.config.js`（颜色/间距/阴影）与 `src/style.css`（组件类）；`tokens.json` 与设计说明文档不在本仓库
 
