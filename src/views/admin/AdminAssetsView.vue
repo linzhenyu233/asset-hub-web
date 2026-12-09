@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { adminAssetApi, folderApi } from '../../api'
+import { adminAssetApi, folderApi, logApi } from '../../api'
 import { ApiError } from '../../api/client'
 import type { AdminAsset, BatchDeleteFailure, BatchDeleteResult } from '../../api/types'
 import { useBatchPreviews } from '../../composables/useBatchPreviews'
@@ -19,7 +19,15 @@ import PaginationBar from '../../components/ui/PaginationBar.vue'
 import SelectionCheckbox from '../../components/ui/SelectionCheckbox.vue'
 import StatusBadge from '../../components/ui/StatusBadge.vue'
 import type { CategoryNode } from '../../stores/categoryTree'
-import { UNCATEGORIZED_ID, childrenOf, nameOf, nodeById, pathOf, setFolderTree } from '../../stores/categoryTree'
+import {
+  UNCATEGORIZED_ID,
+  categoryNodes,
+  childrenOf,
+  nameOf,
+  nodeById,
+  pathOf,
+  setFolderTree,
+} from '../../stores/categoryTree'
 
 const router = useRouter()
 const route = useRoute()
@@ -70,8 +78,31 @@ function ensureThumb(asset: AdminAsset) {
 }
 
 const hasFilter = computed(
-  () => Boolean(filters.keyword) || Boolean(filters.assetType) || Boolean(filters.status),
+  () =>
+    Boolean(filters.keyword) ||
+    Boolean(filters.assetType) ||
+    Boolean(filters.status) ||
+    (allMode.value && Boolean(filters.folderId)),
 )
+
+/** 总览页的文件夹下拉：扁平列出全部文件夹，用层级缩进表示上下级 */
+const folderOptions = computed(() =>
+  categoryNodes.value.map((node) => ({
+    id: node.id,
+    // 用全角空格缩进，下拉里能看出层级
+    label: `${'\u3000'.repeat(pathOf(node.id).length - 1)}${node.name}`,
+  })),
+)
+
+/** 下拉值：空字符串=全部 → 转成接口参数；UNCATEGORIZED 直接透传虚拟值 */
+function onFolderSelect(value: string) {
+  filters.folderId = value
+  window.clearTimeout(filterTimer)
+  restart()
+}
+
+/** 当前页有没有素材行；纯文件夹目录就没必要显示大小/状态两列 */
+const showAssetColumns = computed(() => items.value.length > 0)
 
 /* ---------------- 文件夹浏览 ---------------- */
 const isUncategorized = computed(() => !allMode.value && filters.folderId === UNCATEGORIZED_ID)
@@ -111,10 +142,29 @@ function subCountOf(id: string): number {
 /* ---------------- 文件夹数据（服务端） ---------------- */
 const folderSubmitting = ref(false)
 
+/** 文件夹最近操作时间：一次拉最新一页文件夹审计，按 folderId 取最新一条 */
+const folderTouchedAt = ref<Record<string, string>>({})
+
+async function loadFolderTouchedAt() {
+  try {
+    const res = await logApi.operations({ targetType: 'ASSET_FOLDER', pageSize: 100 })
+    const map: Record<string, string> = {}
+    for (const log of res.items) {
+      if (!log.targetId) continue
+      if (!map[log.targetId]) map[log.targetId] = log.operatedAt
+    }
+    folderTouchedAt.value = map
+  } catch {
+    // 日志读不到就显示「—」，不影响文件夹浏览
+  }
+}
+
 async function loadFolders() {
   try {
     const res = await folderApi.tree()
     setFolderTree(res.items)
+    // 文件夹变动后时间会变，顺带刷新
+    await loadFolderTouchedAt()
   } catch {
     // 树加载失败不阻断素材列表，页面会显示空文件夹
   }
@@ -618,6 +668,8 @@ function resetFilters() {
   filters.keyword = ''
   filters.assetType = ''
   filters.status = ''
+  // 总览页还会按文件夹筛选，清空时一并复位
+  if (allMode.value) filters.folderId = ''
 }
 
 onMounted(async () => {
@@ -725,6 +777,19 @@ onMounted(async () => {
           <option value="IMAGE">图片</option>
           <option value="VIDEO">视频</option>
           <option value="ARCHIVE">压缩包</option>
+        </select>
+
+        <select
+          v-if="allMode"
+          class="select w-auto min-w-[140px] max-w-[220px]"
+          :value="filters.folderId"
+          @change="onFolderSelect(($event.target as HTMLSelectElement).value)"
+        >
+          <option value="">全部文件夹</option>
+          <option v-for="folder in folderOptions" :key="folder.id" :value="folder.id">
+            {{ folder.label }}
+          </option>
+          <option v-if="uncategorizedTotal > 0" :value="UNCATEGORIZED_ID">未分类</option>
         </select>
 
         <select v-model="filters.status" class="select w-auto min-w-[110px]">
@@ -881,9 +946,9 @@ onMounted(async () => {
               <th>素材名称</th>
               <th>分类</th>
               <th>类型</th>
-              <th>大小</th>
-              <th>状态</th>
-              <th>上架时间</th>
+              <th v-if="showAssetColumns">大小</th>
+              <th v-if="showAssetColumns">状态</th>
+              <th>上架 / 操作时间</th>
               <th class="w-44">操作</th>
             </tr>
           </thead>
@@ -912,9 +977,9 @@ onMounted(async () => {
               </td>
               <td class="text-caption text-neutral-300">—</td>
               <td class="text-caption">文件夹</td>
-              <td class="text-caption text-neutral-300">—</td>
-              <td class="text-neutral-300">—</td>
-              <td class="text-neutral-300">—</td>
+              <td v-if="showAssetColumns" />
+              <td v-if="showAssetColumns" />
+              <td />
               <td>
                 <div class="flex items-center gap-1" @click.stop>
                   <button type="button" class="btn-row" @click="openFolder(UNCATEGORIZED_ID)">打开</button>
@@ -956,11 +1021,15 @@ onMounted(async () => {
                   </div>
                 </div>
               </td>
-              <td class="text-caption text-neutral-300">—</td>
+              <td class="text-caption text-neutral-500">
+                {{ folder.parentId ? nameOf(folder.parentId) : '根目录' }}
+              </td>
               <td class="text-caption">文件夹</td>
-              <td class="text-caption text-neutral-300">—</td>
-              <td class="text-neutral-300">—</td>
-              <td class="text-neutral-300">—</td>
+              <td v-if="showAssetColumns" />
+              <td v-if="showAssetColumns" />
+              <td class="text-caption whitespace-nowrap">
+                {{ folderTouchedAt[folder.id] ? formatDateTime(folderTouchedAt[folder.id]) : '—' }}
+              </td>
               <td>
                 <div class="flex items-center gap-1" @click.stop>
                   <button type="button" class="btn-row" @click="openFolder(folder.id)">打开</button>
@@ -1082,8 +1151,8 @@ onMounted(async () => {
                 </div>
               </td>
               <td class="text-caption">{{ assetTypeLabel(asset.assetType) }}</td>
-              <td class="text-caption whitespace-nowrap">{{ formatBytes(asset.fileSize) }}</td>
-              <td><StatusBadge :status="asset.status" /></td>
+              <td v-if="showAssetColumns" class="text-caption whitespace-nowrap">{{ formatBytes(asset.fileSize) }}</td>
+              <td v-if="showAssetColumns"><StatusBadge :status="asset.status" /></td>
               <td class="text-caption whitespace-nowrap">{{ formatDateTime(asset.publishedAt) }}</td>
               <td>
                 <div class="flex items-center gap-1">

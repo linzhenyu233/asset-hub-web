@@ -100,7 +100,7 @@ async function onPick(event: Event) {
   if (picked.length > room) toastError(`一次最多 ${MAX_FILES} 个文件，已截取前 ${Math.max(room, 0)} 个`)
 
   for (const file of picked.slice(0, Math.max(room, 0))) {
-    const entry: Entry = {
+    entries.value.push({
       key: `${file.name}-${file.size}-${file.lastModified}-${Math.random()}`,
       file,
       name: file.name.replace(/\.[^.]+$/, ''),
@@ -110,8 +110,9 @@ async function onPick(event: Event) {
       error: '',
       status: 'idle',
       percent: 0,
-    }
-    entries.value.push(entry)
+    })
+    // 必须由数组再取一次：push 时 Vue 代理的是副本，改原始对象不会触发界面更新
+    const entry = entries.value[entries.value.length - 1]
     const inspection = await inspectFile(file, archiveMimeOf(file.name))
     entry.mimeType = inspection.mimeType
     entry.type = assetTypeOf(inspection.mimeType)
