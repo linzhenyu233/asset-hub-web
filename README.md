@@ -1,9 +1,10 @@
 # 素材中心 · 前端（Asset Hub Web）
 
-独立于 `Media-hub` 的新数据中台前端，对接「图片视频素材中台 API」v3.1.0。
+独立于 `Media-hub` 的新数据中台前端，对接「图片视频素材中台 API」v3.5.0。
 只负责页面与接口调用，**不含后端实现**。以总部管理端为主，并提供「员工视角」预览页（`/assets/:id`）。
 
-- 接口规范：`docs/openapi.json`（v3.1.0，来源 `https://dssczt.shininghouse.vip/go/sczt/v1/api-docs`）
+- 接口规范：`docs/openapi.json`（v3.5.0，来源 `https://dssczt.shininghouse.vip/go/sczt/v1/api-docs`）
+- 管理业务接口统一在 `/api/dssczt/...`（登录、身份、退出与员工端、文件票据仍为原路径）
 - 设计令牌：源自 Ardot 文件 734820516311557 导出的 `tokens.json`，已落到 `tailwind.config.js`（颜色/间距/阴影）与 `src/style.css`（组件类）；`tokens.json` 与设计说明文档不在本仓库
 
 ## 当前状态：预览模式（开发环境默认开启）
@@ -132,7 +133,7 @@ src/
     ui/                   图标、徽章、分页、空状态、弹窗、抽屉、Toast
   views/
     LoginView.vue
-    admin/            数据总览、素材管理、素材详情、素材入库、任务管理、任务详情、下载记录、操作日志、账号管理（含员工账号 / 管理子账号两个 tab）
+    admin/            数据总览、素材管理、素材总览、素材详情、发布任务、任务管理、任务详情、下载记录、操作日志、账号管理（含员工账号 / 管理子账号两个 tab）
   utils/format.ts
 scripts/
   contract-check.mjs  前后端契约静态检查（读 docs/openapi.json 对账）

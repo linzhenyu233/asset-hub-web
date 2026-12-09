@@ -21,6 +21,12 @@ export const ACTION_LABEL: Record<string, string> = {
   TASK_DEADLINE: '修改截止时间',
   ACCOUNT_CREATE: '新建子账号',
   ACCOUNT_STATUS: '启停子账号',
+  ACCOUNT_PASSWORD_RESET: '重置员工密码',
+  FOLDER_CREATE: '新建文件夹',
+  FOLDER_RENAME: '重命名文件夹',
+  FOLDER_MOVE: '移动文件夹',
+  FOLDER_DELETE: '删除文件夹',
+  ASSET_FOLDER_SET: '修改素材所属文件夹',
 }
 
 /**
@@ -31,6 +37,8 @@ export const STATUS_LABEL: Record<string, string> = {
   DRAFT: '草稿',
   PUBLISHED: '已上架',
   OFFLINE: '已下架',
+  DELETING: '删除中',
+  DELETED: '已删除',
   CLAIMABLE: '待领取',
   CLAIMED: '已领取',
   FAILED: '失败',
@@ -68,6 +76,7 @@ export const TARGET_TYPE_LABEL: Record<string, string> = {
   ASSET: '素材',
   UPLOAD_SESSION: '素材',
   TASK: '任务素材',
+  ASSET_FOLDER: '文件夹',
   ADMIN_ACCOUNT: '子账号',
   EMPLOYEE_ACCOUNT: '员工账号',
 }
@@ -90,6 +99,18 @@ export function toApiDateTime(value: string): string {
 export function toInputDateTime(value: string | null | undefined): string {
   if (!value) return ''
   return value.replace(' ', 'T').slice(0, 16)
+}
+
+/**
+ * 当前北京时间字符串（`YYYY-MM-DD HH:mm:ss`）。
+ * offsetSeconds 为负数表示往前推，用于「下架任务 = 把截止时间设成刚才」。
+ */
+export function nowApiDateTime(offsetSeconds = 0): string {
+  const date = new Date(Date.now() + offsetSeconds * 1000)
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(
+    date.getHours(),
+  )}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
 }
 
 export function formatBytes(bytes?: number | null): string {

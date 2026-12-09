@@ -130,6 +130,35 @@ async function submitToggle() {
 }
 
 onMounted(load)
+
+/* ---------------- 重置密码 ---------------- */
+
+const reset = reactive({
+  open: false,
+  submitting: false,
+  employee: null as EmployeeAccount | null,
+})
+
+function openReset(employee: EmployeeAccount) {
+  reset.employee = employee
+  reset.open = true
+}
+
+async function submitReset() {
+  if (!reset.employee || reset.submitting) return
+  reset.submitting = true
+  const target = reset.employee
+  try {
+    await employeeApi.resetPassword(target.userId)
+    success(`已重置为初始密码（工号重复两次），员工下次登录需先改密`)
+    reset.open = false
+    await load()
+  } catch (error) {
+    toastError(error instanceof Error ? error.message : '重置失败，请重试')
+  } finally {
+    reset.submitting = false
+  }
+}
 </script>
 
 <template>
@@ -253,7 +282,7 @@ onMounted(load)
               <th>状态</th>
               <th>首次改密</th>
               <th>最近登录</th>
-              <th class="w-32">操作</th>
+              <th class="w-48">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -283,14 +312,17 @@ onMounted(load)
                 <span v-else class="text-neutral-400">从未登录</span>
               </td>
               <td>
-                <button
-                  type="button"
-                  class="btn-row"
-                  :class="employee.status === 'ACTIVE' ? 'is-danger' : 'is-primary'"
-                  @click="openToggle(employee)"
-                >
-                  {{ employee.status === 'ACTIVE' ? '停用' : '启用' }}
-                </button>
+                <div class="flex items-center gap-1">
+                  <button type="button" class="btn-row" @click="openReset(employee)">重置密码</button>
+                  <button
+                    type="button"
+                    class="btn-row"
+                    :class="employee.status === 'ACTIVE' ? 'is-danger' : 'is-primary'"
+                    @click="openToggle(employee)"
+                  >
+                    {{ employee.status === 'ACTIVE' ? '停用' : '启用' }}
+                  </button>
+                </div>
               </td>
             </tr>
           </tbody>
@@ -329,6 +361,29 @@ onMounted(load)
           @click="submitToggle"
         >
           {{ toggle.submitting ? '处理中…' : toggle.nextStatus === 'ACTIVE' ? '确认启用' : '确认停用' }}
+        </button>
+      </template>
+    </BaseModal>
+
+    <!-- 重置密码确认 -->
+    <BaseModal
+      :open="reset.open"
+      title="重置员工密码"
+      description="重置为初始密码（工号重复两次），并撤销该员工已登录的会话与未过期的预览、下载链接；员工下次登录后必须先改密。"
+      :width="440"
+      @close="reset.open = false"
+    >
+      <p v-if="reset.employee" class="text-caption text-neutral-600">
+        员工：<span class="font-medium text-neutral-900">{{ displayNameOf(reset.employee) }}</span>
+        <span v-if="reset.employee.employeeId" class="text-neutral-400">（工号 {{ reset.employee.employeeId }}）</span>
+      </p>
+
+      <template #footer>
+        <button type="button" class="btn btn-secondary btn-sm" :disabled="reset.submitting" @click="reset.open = false">
+          取消
+        </button>
+        <button type="button" class="btn btn-danger btn-sm" :disabled="reset.submitting" @click="submitReset">
+          {{ reset.submitting ? '重置中…' : '确认重置' }}
         </button>
       </template>
     </BaseModal>

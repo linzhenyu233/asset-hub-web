@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { adminAssetApi } from '../../api'
+import { adminAssetApi, folderApi } from '../../api'
 import { ApiError, resolveFileUrl } from '../../api/client'
 import type { AdminAsset } from '../../api/types'
 import { useAssetPreview } from '../../composables/useAssetPreview'
 import { useToast } from '../../composables/useToast'
 import { canPublish } from '../../utils/asset'
-import { assetTypeLabel, categoryLabel, formatBytes, formatDateTime } from '../../utils/format'
+import { assetTypeLabel, formatBytes, formatDateTime } from '../../utils/format'
+import { nameOf, setFolderTree } from '../../stores/categoryTree'
 import BaseIcon from '../../components/ui/BaseIcon.vue'
 import BaseModal from '../../components/ui/BaseModal.vue'
 import CopyButton from '../../components/ui/CopyButton.vue'
@@ -155,7 +156,19 @@ async function submitDelete() {
   }
 }
 
-onMounted(load)
+async function loadFolders() {
+  try {
+    const res = await folderApi.tree()
+    setFolderTree(res.items)
+  } catch {
+    // 文件夹名拿不到时退回显示编号，不阻断详情页
+  }
+}
+
+onMounted(async () => {
+  await loadFolders()
+  load()
+})
 </script>
 
 <template>
@@ -288,7 +301,10 @@ onMounted(load)
           </div>
           <div class="mt-3 flex items-center gap-2 flex-wrap">
             <span class="badge badge-brand">{{ assetTypeLabel(asset.assetType) }}</span>
-            <span class="badge badge-neutral">{{ categoryLabel(asset.categoryCode) }}</span>
+            <span v-for="folderId in asset.folderIds ?? []" :key="folderId" class="badge badge-neutral">
+              {{ nameOf(folderId) }}
+            </span>
+            <span v-if="!(asset.folderIds ?? []).length" class="badge badge-neutral">未分类</span>
           </div>
 
           <div class="mt-4 flex items-center gap-2">

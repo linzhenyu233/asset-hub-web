@@ -2,7 +2,7 @@
 
 export type AssetType = 'IMAGE' | 'VIDEO' | 'ARCHIVE'
 export type CategoryCode = 'IMAGE' | 'VIDEO' | 'COMPANY' | 'CAMPAIGN'
-export type AssetStatus = 'DRAFT' | 'PUBLISHED' | 'OFFLINE'
+export type AssetStatus = 'DRAFT' | 'PUBLISHED' | 'OFFLINE' | 'DELETING' | 'DELETED'
 /** 后端只有 OSS 一种存储（DINGDRIVE 已下线） */
 export type StorageProvider = 'OSS'
 /**
@@ -245,6 +245,29 @@ export interface Locator {
 export interface AdminAsset extends Asset {
   fileLocator: Locator
   storageProvider: StorageProvider
+  /** 素材直属文件夹编号；未归档时为空数组（v3.5.0） */
+  folderIds: string[]
+}
+
+/* ---------------- 自定义文件夹（v3.5.0） ---------------- */
+
+export interface AssetFolder {
+  id: string
+  parentId: string | null
+  name: string
+  /** 直属素材数，不含子文件夹 */
+  assetCount: number
+  children: AssetFolder[]
+}
+
+export interface AssetFolderTree {
+  items: AssetFolder[]
+}
+
+export interface AssetFolderSummary {
+  /** 未归入任何文件夹的素材数 */
+  uncategorizedCount: number
+  totalCount: number
 }
 
 export interface Page<T> {
@@ -264,6 +287,8 @@ export interface AssetResult {
 export interface CreateAssetInput {
   name: string
   uploadSessionId: string
+  /** v3.5.0 起必填：素材归入的文件夹 */
+  folderId: string
 }
 
 export interface UploadInput {
@@ -309,6 +334,10 @@ export interface Task {
   claimCount: number
   claimed: boolean
   claimedAt: string | null
+  /** 发布状态；DELETING 表示删除未完成，可重试 */
+  status: 'PUBLISHED' | 'OFFLINE' | 'DELETING' | 'DELETED'
+  /** 发布时自动创建的归档文件夹；旧任务或目录被删除时可能没有 */
+  folderId?: string | null
   /** 领取截止时间（北京时间）；null 表示长期有效 */
   deadlineAt?: string | null
   /** 服务端判定是否已过截止时间；已领取的任务也可能为 true */
@@ -336,6 +365,8 @@ export interface TaskResult {
   publishedAt: string
   deadlineAt?: string | null
   expired?: boolean
+  /** 后端自动创建的任务归档文件夹 */
+  folderId?: string | null
 }
 
 export interface Claim {
@@ -363,6 +394,8 @@ export interface DownloadInput {
 export interface DownloadResult {
   downloadMode: 'PROXY'
   url: string
+  /** 仅图片／视频返回：带 album=1 的票据地址，供小程序保存相册用 */
+  albumUrl?: string
   expiresAt: string
   fileSize: number
   filename: string
@@ -442,6 +475,11 @@ export interface AdminAssetFilters extends AssetFilters {
   assetId?: string
   status?: string
   storageProvider?: string
+  /**
+   * 自定义文件夹筛选（v3.5.0）：有效文件夹编号只查直属素材；
+   * `__uncategorized__` 查未归档素材；省略表示全部素材。
+   */
+  folderId?: string
 }
 
 export interface TaskFilters {

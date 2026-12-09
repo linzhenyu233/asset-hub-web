@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
-import { adminAssetApi, categoryApi } from '../../api'
+import { useRoute, useRouter } from 'vue-router'
+import { adminAssetApi, folderApi } from '../../api'
 import { ApiError } from '../../api/client'
-import type { AdminAsset, BatchDeleteFailure, BatchDeleteResult, Category } from '../../api/types'
+import type { AdminAsset, BatchDeleteFailure, BatchDeleteResult } from '../../api/types'
 import { useBatchPreviews } from '../../composables/useBatchPreviews'
 import { useToast } from '../../composables/useToast'
 import { canPublish, THUMB_AUTO_MAX_BYTES } from '../../utils/asset'
-import { assetTypeLabel, categoryLabel, formatBytes, formatDateTime } from '../../utils/format'
+import { assetTypeLabel, formatBytes, formatDateTime } from '../../utils/format'
+import CategoryTree from '../../components/ui/CategoryTree.vue'
+import UploadDialog from '../../components/ui/UploadDialog.vue'
 import PageHeader from '../../components/ui/PageHeader.vue'
 import BaseIcon from '../../components/ui/BaseIcon.vue'
 import BaseModal from '../../components/ui/BaseModal.vue'
@@ -16,11 +18,16 @@ import EmptyState from '../../components/ui/EmptyState.vue'
 import PaginationBar from '../../components/ui/PaginationBar.vue'
 import SelectionCheckbox from '../../components/ui/SelectionCheckbox.vue'
 import StatusBadge from '../../components/ui/StatusBadge.vue'
+import type { CategoryNode } from '../../stores/categoryTree'
+import { UNCATEGORIZED_ID, childrenOf, nameOf, nodeById, pathOf, setFolderTree } from '../../stores/categoryTree'
 
 const router = useRouter()
+const route = useRoute()
 const { success, error: toastError } = useToast()
 
-const categories = ref<Category[]>([])
+/** 素材总览：不分文件夹，平铺展示全部素材（同一个组件，靠路由区分） */
+const allMode = computed(() => route.path === '/portal/assets/all')
+
 const items = ref<AdminAsset[]>([])
 const total = ref(0)
 const page = ref(1)
@@ -31,14 +38,11 @@ const actionId = ref('')
 
 const filters = reactive({
   keyword: '',
-  categoryCode: '',
+  /** 当前所在文件夹；空字符串表示根目录 */
+  folderId: '',
   assetType: '',
   status: '',
 })
-
-const categoryDict = computed<Record<string, string>>(() =>
-  Object.fromEntries(categories.value.map((item) => [item.code, item.name])),
-)
 
 const {
   thumbs,
@@ -66,12 +70,258 @@ function ensureThumb(asset: AdminAsset) {
 }
 
 const hasFilter = computed(
-  () =>
-    Boolean(filters.keyword) ||
-    Boolean(filters.categoryCode) ||
-    Boolean(filters.assetType) ||
-    Boolean(filters.status),
+  () => Boolean(filters.keyword) || Boolean(filters.assetType) || Boolean(filters.status),
 )
+
+/* ---------------- 文件夹浏览 ---------------- */
+const isUncategorized = computed(() => !allMode.value && filters.folderId === UNCATEGORIZED_ID)
+const uncategorizedTotal = ref(0)
+
+const breadcrumbs = computed(() => {
+  if (allMode.value) return []
+  if (isUncategorized.value) return [{ id: UNCATEGORIZED_ID, name: '未分类', parentId: null } as CategoryNode]
+  return filters.folderId ? pathOf(filters.folderId) : []
+})
+
+const childFolders = computed(() =>
+  allMode.value || isUncategorized.value ? [] : childrenOf(filters.folderId || null),
+)
+
+/** 只有真实文件夹能上传 / 新建子文件夹；总览页和未分类视图都不行 */
+const canManageHere = computed(
+  () => !allMode.value && Boolean(filters.folderId) && !isUncategorized.value,
+)
+
+function openFolder(id: string) {
+  filters.folderId = id
+  window.clearTimeout(filterTimer)
+  restart()
+}
+
+function goRoot() {
+  filters.folderId = ''
+  window.clearTimeout(filterTimer)
+  restart()
+}
+
+function subCountOf(id: string): number {
+  return childrenOf(id).length
+}
+
+/* ---------------- 文件夹数据（服务端） ---------------- */
+const folderSubmitting = ref(false)
+
+async function loadFolders() {
+  try {
+    const res = await folderApi.tree()
+    setFolderTree(res.items)
+  } catch {
+    // 树加载失败不阻断素材列表，页面会显示空文件夹
+  }
+}
+
+async function loadSummary() {
+  try {
+    const res = await folderApi.summary()
+    uncategorizedTotal.value = res.uncategorizedCount
+  } catch {
+    uncategorizedTotal.value = 0
+  }
+}
+
+/* 新建 / 改名 / 删除文件夹 */
+const folderDialog = reactive({
+  open: false,
+  mode: 'create' as 'create' | 'rename',
+  parentId: null as string | null,
+  targetId: '',
+  name: '',
+})
+
+const folderDelete = reactive({ open: false, node: null as CategoryNode | null })
+
+function openCreateFolder() {
+  folderDialog.mode = 'create'
+  folderDialog.parentId = filters.folderId || null
+  folderDialog.targetId = ''
+  folderDialog.name = ''
+  folderDialog.open = true
+}
+
+function openRenameFolder(node: CategoryNode) {
+  folderDialog.mode = 'rename'
+  folderDialog.parentId = node.parentId
+  folderDialog.targetId = node.id
+  folderDialog.name = node.name
+  folderDialog.open = true
+}
+
+async function submitFolderDialog() {
+  const name = folderDialog.name.trim()
+  if (!name || folderSubmitting.value) return
+  folderSubmitting.value = true
+  try {
+    if (folderDialog.mode === 'create') {
+      await folderApi.create({ parentId: folderDialog.parentId, name })
+      success('文件夹已创建')
+    } else {
+      await folderApi.rename(folderDialog.targetId, name)
+      success('文件夹已改名')
+    }
+    folderDialog.open = false
+    await loadFolders()
+  } catch (error) {
+    toastError(error instanceof Error ? error.message : '操作失败，请重试')
+  } finally {
+    folderSubmitting.value = false
+  }
+}
+
+function openDeleteFolder(node: CategoryNode) {
+  folderDelete.node = node
+  folderDelete.open = true
+}
+
+async function confirmDeleteFolder() {
+  const node = folderDelete.node
+  if (!node || folderSubmitting.value) return
+  folderSubmitting.value = true
+  try {
+    await folderApi.remove(node.id)
+    success('文件夹已删除')
+    folderDelete.open = false
+    if (filters.folderId === node.id) filters.folderId = node.parentId ?? ''
+    await loadFolders()
+    await loadSummary()
+    restart()
+  } catch (error) {
+    toastError(error instanceof Error ? error.message : '删除失败，请重试')
+  } finally {
+    folderSubmitting.value = false
+  }
+}
+
+/* ---------------- 拖拽移动文件夹 ---------------- */
+const dragId = ref('')
+/** 当前悬停的可放置目标：文件夹编号，根目录用 '__root__' */
+const dragOverKey = ref('')
+const movingFolder = ref(false)
+
+/** target 是否在 source 的子树里（含自身） */
+function isSelfOrDescendant(sourceId: string, targetId: string): boolean {
+  if (sourceId === targetId) return true
+  let node = nodeById(targetId)
+  const guard = new Set<string>()
+  while (node) {
+    if (guard.has(node.id)) break
+    guard.add(node.id)
+    if (node.parentId === sourceId) return true
+    node = node.parentId ? nodeById(node.parentId) : undefined
+  }
+  return false
+}
+
+function canDropOn(targetId: string | null): boolean {
+  if (!dragId.value) return false
+  if (targetId === null) return true
+  return !isSelfOrDescendant(dragId.value, targetId)
+}
+
+function onDragStart(folder: CategoryNode) {
+  if (movingFolder.value) return
+  dragId.value = folder.id
+}
+
+function onDragEnd() {
+  dragId.value = ''
+  dragOverKey.value = ''
+}
+
+function onDragOver(targetId: string | null, key: string) {
+  if (!canDropOn(targetId)) return
+  dragOverKey.value = key
+}
+
+/** 在行内子元素之间移动会连续触发 dragleave，延迟清空避免高亮闪烁 */
+let dragLeaveTimer = 0
+function onDragLeave() {
+  window.clearTimeout(dragLeaveTimer)
+  dragLeaveTimer = window.setTimeout(() => {
+    dragOverKey.value = ''
+  }, 80)
+}
+
+async function dropTo(targetId: string | null) {
+  const source = dragId.value
+  if (!source || movingFolder.value || !canDropOn(targetId)) {
+    dragId.value = ''
+    dragOverKey.value = ''
+    return
+  }
+  dragId.value = ''
+  dragOverKey.value = ''
+  if (nodeById(source)?.parentId === targetId) return
+  movingFolder.value = true
+  try {
+    await folderApi.move(source, targetId)
+    success('文件夹已移动')
+    await loadFolders()
+    await loadSummary()
+    restart()
+  } catch (error) {
+    toastError(error instanceof Error ? error.message : '移动失败，请重试')
+  } finally {
+    movingFolder.value = false
+  }
+}
+
+/** 当前页每行素材所属文件夹名 */
+const tagsByAsset = computed(() => {
+  const map = new Map<string, string[]>()
+  for (const item of items.value) map.set(item.assetId, (item.folderIds ?? []).map(nameOf))
+  return map
+})
+
+/* ---------------- 上传弹窗 ---------------- */
+const uploadState = reactive({ open: false })
+
+function openUpload() {
+  uploadState.open = true
+}
+
+function onUploaded() {
+  uploadState.open = false
+  void loadFolders()
+  void loadSummary()
+  load()
+}
+
+/* ---------------- 素材文件夹归属 ---------------- */
+const tagState = reactive({
+  open: false,
+  asset: null as AdminAsset | null,
+  ids: [] as string[],
+})
+
+function openTags(asset: AdminAsset) {
+  tagState.asset = asset
+  tagState.ids = [...(asset.folderIds ?? [])]
+  tagState.open = true
+}
+
+async function saveTags() {
+  if (!tagState.asset) return
+  try {
+    await adminAssetApi.setFolders(tagState.asset.assetId, tagState.ids)
+    tagState.open = false
+    success('文件夹归属已更新')
+    await loadFolders()
+    await loadSummary()
+    await load()
+  } catch (error) {
+    toastError(error instanceof Error ? error.message : '保存失败，请重试')
+  }
+}
 
 const confirmState = reactive({
   open: false,
@@ -273,8 +523,9 @@ function restart() {
 }
 
 // 一个 watcher 覆盖全部筛选：关键词逐字输入需要防抖，下拉选择跟着同一条路走，380ms 无感
+// 关键词 / 类型 / 状态变了才防抖重查；文件夹切换立刻加载
 watch(
-  () => [filters.keyword, filters.categoryCode, filters.assetType, filters.status],
+  () => [filters.keyword, filters.assetType, filters.status],
   () => {
     window.clearTimeout(filterTimer)
     filterTimer = window.setTimeout(restart, 380)
@@ -283,17 +534,37 @@ watch(
 
 watch(page, () => load())
 
+// 在「素材管理 / 素材总览」之间切换时清空筛选并重查
+watch(allMode, () => {
+  filters.keyword = ''
+  filters.assetType = ''
+  filters.status = ''
+  filters.folderId = ''
+  void loadSummary()
+  if (page.value === 1) load()
+  else page.value = 1
+})
+
 async function load() {
   const current = ++loadSeq
   loading.value = true
   errorMessage.value = ''
   selectedIds.value = []
+  // 根目录只列文件夹，未分类数量由 summary 接口提供
+  if (!allMode.value && !filters.folderId) {
+    items.value = []
+    total.value = 0
+    resetThumbs()
+    loading.value = false
+    return
+  }
   try {
     const res = await adminAssetApi.list({
       page: page.value,
       pageSize: pageSize.value,
       keyword: filters.keyword.trim() || undefined,
-      categoryCode: filters.categoryCode || undefined,
+      // 由后端按文件夹筛选并分页
+      folderId: filters.folderId || undefined,
       assetType: filters.assetType || undefined,
       status: filters.status || undefined,
     })
@@ -310,15 +581,6 @@ async function load() {
     errorMessage.value = error instanceof Error ? error.message : '素材加载失败'
   } finally {
     if (current === loadSeq) loading.value = false
-  }
-}
-
-async function loadCategories() {
-  try {
-    const res = await categoryApi.list()
-    categories.value = res.items
-  } catch {
-    categories.value = []
   }
 }
 
@@ -351,92 +613,136 @@ async function submitConfirm() {
   }
 }
 
-/** 清空筛选：上面的 watcher 会回第 1 页并重查，这里不再自己发请求 */
+/** 清空筛选（保留当前所在文件夹）：上面的 watcher 会回第 1 页并重查 */
 function resetFilters() {
   filters.keyword = ''
-  filters.categoryCode = ''
   filters.assetType = ''
   filters.status = ''
 }
 
-onMounted(() => {
-  loadCategories()
+onMounted(async () => {
+  await Promise.all([loadFolders(), loadSummary()])
   load()
 })
 </script>
 
 <template>
   <div class="animate-fade-up">
-    <PageHeader title="素材管理" subtitle="管理全部状态的素材：上架、下架与查看存储定位">
+    <PageHeader
+      :title="allMode ? '素材总览' : '素材管理'"
+      :subtitle="
+        allMode
+          ? '平铺查看全部素材，不受文件夹限制；上架、下架与删除仍可在这里操作'
+          : '管理全部状态的素材：上架、下架与查看存储定位'
+      "
+    >
       <template #actions>
         <button type="button" class="btn btn-secondary btn-sm" :disabled="loading" @click="load">
           <BaseIcon name="refresh" :size="16" />
           刷新
         </button>
-        <button type="button" class="btn btn-primary btn-sm" @click="router.push('/portal/upload')">
+        <button v-if="canManageHere" type="button" class="btn btn-primary btn-sm" @click="openUpload">
           <BaseIcon name="plus" :size="16" />
-          新建素材
+          上传素材
         </button>
       </template>
     </PageHeader>
 
-    <!-- 筛选 -->
-    <div class="card p-4 mb-4">
-      <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-        <div class="lg:col-span-2">
-          <label class="label" for="admin-asset-keyword">关键词</label>
-          <div class="relative">
-            <BaseIcon name="search" :size="16" class="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
-            <input
-              id="admin-asset-keyword"
-              v-model="filters.keyword"
-              class="input pl-9"
-              type="search"
-              placeholder="素材名称 / 文件名 / 素材 ID"
-            />
-          </div>
-        </div>
+    <!-- 文件夹浏览：面包屑 + 工具条 + 当前目录筛选 -->
+    <div class="card mb-4">
+      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-100 px-4 py-3">
+        <nav class="flex min-w-0 items-center gap-1.5 text-caption" aria-label="文件夹路径">
+          <button
+            v-if="!allMode"
+            type="button"
+            class="shrink-0 rounded px-1.5 py-0.5 text-neutral-500 hover:text-brand-600"
+            :class="[
+              !filters.folderId ? 'font-medium text-neutral-900' : '',
+              dragOverKey === 'root' ? 'bg-brand-50 text-brand-700' : '',
+            ]"
+            @click="goRoot"
+            @dragover.prevent="onDragOver(null, 'root')"
+            @dragleave="onDragLeave"
+            @drop.prevent="dropTo(null)"
+          >
+            全部
+          </button>
+          <span v-else class="font-medium text-neutral-900">全部素材</span>
+          <template v-for="node in breadcrumbs" :key="node.id">
+            <BaseIcon name="chevron-right" :size="12" class="shrink-0 text-neutral-300" />
+            <button
+              type="button"
+              class="truncate rounded px-1.5 py-0.5 hover:text-brand-600"
+              :class="[
+                node.id === filters.folderId ? 'font-medium text-neutral-900' : 'text-neutral-500',
+                dragOverKey === node.id ? 'bg-brand-50 text-brand-700' : '',
+              ]"
+              @click="openFolder(node.id)"
+              @dragover.prevent="onDragOver(node.id, node.id)"
+              @dragleave="onDragLeave"
+              @drop.prevent="dropTo(node.id)"
+            >
+              {{ node.name }}
+            </button>
+          </template>
+        </nav>
 
-        <div>
-          <label class="label" for="admin-asset-category">分类</label>
-          <select id="admin-asset-category" v-model="filters.categoryCode" class="select">
-            <option value="">全部分类</option>
-            <option v-for="category in categories" :key="category.code" :value="category.code">
-              {{ category.name }}
-            </option>
-          </select>
+        <div class="flex items-center gap-2">
+          <button
+            v-if="!isUncategorized && !allMode"
+            type="button"
+            class="btn btn-secondary btn-sm"
+            @click="openCreateFolder"
+          >
+            <BaseIcon name="folder" :size="14" />
+            新建文件夹
+          </button>
+          <button
+            v-if="canManageHere"
+            type="button"
+            class="btn btn-primary btn-sm"
+            @click="openUpload"
+          >
+            <BaseIcon name="upload" :size="14" />
+            上传
+          </button>
         </div>
-
-        <div>
-          <label class="label" for="admin-asset-type">类型</label>
-          <select id="admin-asset-type" v-model="filters.assetType" class="select">
-            <option value="">全部类型</option>
-            <option value="IMAGE">图片</option>
-            <option value="VIDEO">视频</option>
-            <option value="ARCHIVE">压缩包</option>
-          </select>
-        </div>
-
-        <div>
-          <label class="label" for="admin-asset-status">状态</label>
-          <select id="admin-asset-status" v-model="filters.status" class="select">
-            <option value="">全部状态</option>
-            <option value="DRAFT">草稿</option>
-            <option value="PUBLISHED">已上架</option>
-            <option value="OFFLINE">已下架</option>
-          </select>
-        </div>
-
       </div>
 
-      <div v-if="hasFilter" class="mt-3 flex items-center justify-between">
-        <p class="text-caption text-neutral-500">已应用筛选条件，共匹配 {{ total }} 条</p>
-        <button type="button" class="btn btn-secondary btn-sm" @click="resetFilters">清空筛选</button>
+      <div v-if="allMode || filters.folderId" class="flex flex-wrap items-center gap-2 border-t border-neutral-100 px-4 py-3">
+        <div class="relative min-w-[200px] max-w-[320px] flex-1">
+          <BaseIcon name="search" :size="16" class="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
+          <input
+            v-model="filters.keyword"
+            class="input pl-9"
+            type="search"
+            :placeholder="allMode ? '搜索全部素材' : '搜索当前文件夹'"
+          />
+        </div>
+
+        <select v-model="filters.assetType" class="select w-auto min-w-[110px]">
+          <option value="">全部类型</option>
+          <option value="IMAGE">图片</option>
+          <option value="VIDEO">视频</option>
+          <option value="ARCHIVE">压缩包</option>
+        </select>
+
+        <select v-model="filters.status" class="select w-auto min-w-[110px]">
+          <option value="">全部状态</option>
+          <option value="DRAFT">草稿</option>
+          <option value="PUBLISHED">已上架</option>
+          <option value="OFFLINE">已下架</option>
+        </select>
+
+        <button v-if="hasFilter" type="button" class="btn btn-secondary btn-sm" @click="resetFilters">
+          清空筛选
+        </button>
+        <span v-if="hasFilter" class="text-caption text-neutral-500">共匹配 {{ total }} 条</span>
       </div>
     </div>
 
     <!-- 骨架：只在没有可展示内容时出现，刷新时保留原表格，避免整块闪烁 -->
-    <div v-if="loading && items.length === 0" class="card p-4 space-y-3">
+    <div v-if="loading && items.length === 0 && childFolders.length === 0" class="card p-4 space-y-3">
       <div v-for="index in 6" :key="index" class="flex items-center gap-4">
         <div class="skeleton h-10 w-10 rounded-control" />
         <div class="skeleton h-3 flex-1" />
@@ -455,19 +761,48 @@ onMounted(() => {
     </div>
 
     <!-- 空 -->
-    <div v-else-if="items.length === 0" class="card">
+    <div v-else-if="items.length === 0 && childFolders.length === 0" class="card">
       <EmptyState
         icon="folder"
-        title="还没有素材"
-        :description="hasFilter ? '没有符合筛选条件的素材，试试清空筛选。' : '从「新建素材」上传第一份素材，或直接导入任务素材。'"
+        :title="allMode ? '还没有素材' : isUncategorized ? '没有未分类素材' : filters.folderId ? '这个文件夹还是空的' : '还没有文件夹'"
+        :description="
+          hasFilter
+            ? '没有符合筛选条件的素材，试试清空筛选。'
+            : allMode
+              ? '上传素材需要先建文件夹，去素材管理里建好后上传。'
+              : filters.folderId
+                ? '这个文件夹里还没有素材，可以把已有素材移进来，或上传新素材。'
+                : '新建文件夹来分类整理素材，再点进文件夹上传。'
+        "
       >
         <template #action>
           <div class="flex items-center gap-2">
             <button v-if="hasFilter" type="button" class="btn btn-secondary" @click="resetFilters">
               清空筛选
             </button>
-            <button type="button" class="btn btn-primary" @click="router.push('/portal/upload')">
-              新建素材
+            <button
+              v-else-if="allMode"
+              type="button"
+              class="btn btn-primary"
+              @click="router.push('/portal/assets')"
+            >
+              去素材管理
+            </button>
+            <button
+              v-else-if="canManageHere"
+              type="button"
+              class="btn btn-primary"
+              @click="openUpload"
+            >
+              上传素材
+            </button>
+            <button
+              v-else-if="!isUncategorized"
+              type="button"
+              class="btn btn-secondary"
+              @click="openCreateFolder"
+            >
+              新建文件夹
             </button>
           </div>
         </template>
@@ -516,6 +851,10 @@ onMounted(() => {
         </div>
       </div>
 
+      <p v-if="childFolders.length > 0" class="mb-2 text-micro text-neutral-400">
+        按住文件夹拖到其他文件夹、面包屑或「全部」可移动
+      </p>
+
       <div
         class="table-wrap group/table transition-opacity duration-base ease-standard"
         :class="loading ? 'opacity-60' : 'opacity-100'"
@@ -549,6 +888,90 @@ onMounted(() => {
             </tr>
           </thead>
           <tbody>
+            <!-- 没有归入任何文件夹的存量素材（有才显示） -->
+            <tr
+              v-if="!allMode && !filters.folderId && uncategorizedTotal > 0"
+              class="group cursor-pointer hover:bg-neutral-25"
+              @click="openFolder(UNCATEGORIZED_ID)"
+            >
+              <td />
+              <td>
+                <div class="flex min-w-0 items-center gap-3">
+                  <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-control bg-neutral-100 text-neutral-500">
+                    <BaseIcon name="folder" :size="20" />
+                  </div>
+                  <div class="min-w-0">
+                    <p class="block max-w-[300px] truncate text-body font-medium text-neutral-900 group-hover:text-brand-600">
+                      未分类素材
+                    </p>
+                    <p class="text-micro text-neutral-400">
+                      {{ uncategorizedTotal }} 个素材 · 还没有放进文件夹
+                    </p>
+                  </div>
+                </div>
+              </td>
+              <td class="text-caption text-neutral-300">—</td>
+              <td class="text-caption">文件夹</td>
+              <td class="text-caption text-neutral-300">—</td>
+              <td class="text-neutral-300">—</td>
+              <td class="text-neutral-300">—</td>
+              <td>
+                <div class="flex items-center gap-1" @click.stop>
+                  <button type="button" class="btn-row" @click="openFolder(UNCATEGORIZED_ID)">打开</button>
+                </div>
+              </td>
+            </tr>
+
+            <!-- 当前目录下的子文件夹 -->
+            <tr
+              v-for="folder in childFolders"
+              :key="folder.id"
+              class="group cursor-pointer"
+              :class="[
+                dragId === folder.id ? 'opacity-50' : 'hover:bg-neutral-25',
+                dragOverKey === folder.id ? 'bg-brand-50 ring-2 ring-inset ring-brand-300' : '',
+              ]"
+              draggable="true"
+              title="按住拖到其他文件夹、面包屑或「全部」可移动"
+              @click="openFolder(folder.id)"
+              @dragstart="onDragStart(folder)"
+              @dragend="onDragEnd"
+              @dragover.prevent="onDragOver(folder.id, folder.id)"
+              @dragleave="onDragLeave"
+              @drop.prevent="dropTo(folder.id)"
+            >
+              <td />
+              <td>
+                <div class="flex min-w-0 items-center gap-3">
+                  <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-control bg-brand-50 text-brand-500">
+                    <BaseIcon name="folder" :size="20" />
+                  </div>
+                  <div class="min-w-0">
+                    <p class="block max-w-[300px] truncate text-body font-medium text-neutral-900 group-hover:text-brand-600">
+                      {{ folder.name }}
+                    </p>
+                    <p class="text-micro text-neutral-400">
+                      {{ folder.assetCount }} 个素材 · {{ subCountOf(folder.id) }} 个子文件夹
+                    </p>
+                  </div>
+                </div>
+              </td>
+              <td class="text-caption text-neutral-300">—</td>
+              <td class="text-caption">文件夹</td>
+              <td class="text-caption text-neutral-300">—</td>
+              <td class="text-neutral-300">—</td>
+              <td class="text-neutral-300">—</td>
+              <td>
+                <div class="flex items-center gap-1" @click.stop>
+                  <button type="button" class="btn-row" @click="openFolder(folder.id)">打开</button>
+                  <button type="button" class="btn-row" @click="openRenameFolder(folder)">改名</button>
+                  <button type="button" class="btn-row is-danger" @click="openDeleteFolder(folder)">
+                    删除
+                  </button>
+                </div>
+              </td>
+            </tr>
+
             <tr
               v-for="asset in items"
               :key="asset.assetId"
@@ -633,7 +1056,31 @@ onMounted(() => {
                   </div>
                 </div>
               </td>
-              <td class="text-caption">{{ categoryLabel(asset.categoryCode, categoryDict) }}</td>
+              <td class="text-caption">
+                <div
+                  class="flex flex-wrap items-center gap-1 max-w-[180px] cursor-pointer"
+                  title="点击编辑素材标签"
+                  @click="openTags(asset)"
+                >
+                  <span
+                    v-for="tag in (tagsByAsset.get(asset.assetId) ?? []).slice(0, 2)"
+                    :key="tag"
+                    class="badge badge-neutral"
+                  >
+                    {{ tag }}
+                  </span>
+                  <span
+                    v-if="(tagsByAsset.get(asset.assetId) ?? []).length > 2"
+                    class="badge badge-neutral"
+                    :title="(tagsByAsset.get(asset.assetId) ?? []).join('、')"
+                  >
+                    +{{ (tagsByAsset.get(asset.assetId) ?? []).length - 2 }}
+                  </span>
+                  <span v-if="(tagsByAsset.get(asset.assetId) ?? []).length === 0" class="text-neutral-400">
+                    未分类
+                  </span>
+                </div>
+              </td>
               <td class="text-caption">{{ assetTypeLabel(asset.assetType) }}</td>
               <td class="text-caption whitespace-nowrap">{{ formatBytes(asset.fileSize) }}</td>
               <td><StatusBadge :status="asset.status" /></td>
@@ -682,6 +1129,7 @@ onMounted(() => {
       </div>
 
       <PaginationBar
+        v-if="total > 0"
         :page="page"
         :page-size="pageSize"
         :total="total"
@@ -841,6 +1289,94 @@ onMounted(() => {
         >
           {{ del.submitting ? '删除中…' : del.result ? '重试失败项' : '确认删除' }}
         </button>
+      </template>
+    </BaseModal>
+
+    <!-- 上传素材（弹窗） -->
+    <UploadDialog
+      :open="uploadState.open"
+      :folder-id="filters.folderId"
+      @close="uploadState.open = false"
+      @uploaded="onUploaded"
+    />
+
+    <!-- 新建 / 重命名文件夹 -->
+    <BaseModal
+      :open="folderDialog.open"
+      :title="folderDialog.mode === 'create' ? '新建文件夹' : '重命名文件夹'"
+      :description="
+        folderDialog.mode === 'create'
+          ? `将在「${folderDialog.parentId ? nameOf(folderDialog.parentId) : '全部'}」下创建`
+          : '改名只影响展示，不会移动里面的素材。'
+      "
+      :width="420"
+      @close="folderDialog.open = false"
+    >
+      <label class="label" for="folder-name">名称</label>
+      <input
+        id="folder-name"
+        v-model="folderDialog.name"
+        class="input"
+        type="text"
+        maxlength="40"
+        placeholder="例如：2026 情人节"
+        @keyup.enter="submitFolderDialog"
+      />
+      <template #footer>
+        <button type="button" class="btn btn-secondary btn-sm" :disabled="folderSubmitting" @click="folderDialog.open = false">
+          取消
+        </button>
+        <button
+          type="button"
+          class="btn btn-primary btn-sm"
+          :disabled="!folderDialog.name.trim() || folderSubmitting"
+          @click="submitFolderDialog"
+        >
+          {{ folderSubmitting ? '处理中…' : '确定' }}
+        </button>
+      </template>
+    </BaseModal>
+
+    <!-- 删除文件夹 -->
+    <BaseModal :open="folderDelete.open" title="删除文件夹" :width="420" @close="folderDelete.open = false">
+      <p class="text-caption text-neutral-600">删除「{{ folderDelete.node?.name }}」后：</p>
+      <ul class="mt-2 space-y-1 text-caption text-neutral-500">
+        <li>· 子文件夹会上移到上一级</li>
+        <li>· 素材本身不会删除，只移除这个文件夹的归属</li>
+      </ul>
+      <template #footer>
+        <button type="button" class="btn btn-secondary btn-sm" :disabled="folderSubmitting" @click="folderDelete.open = false">
+          取消
+        </button>
+        <button type="button" class="btn btn-danger btn-sm" :disabled="folderSubmitting" @click="confirmDeleteFolder">
+          {{ folderSubmitting ? '删除中…' : '确认删除' }}
+        </button>
+      </template>
+    </BaseModal>
+
+    <!-- 编辑素材文件夹归属 -->
+    <BaseModal
+      :open="tagState.open"
+      title="编辑所属文件夹"
+      description="一个素材可以同时放进多个文件夹；全部取消勾选则回到「未分类」。"
+      :width="460"
+      @close="tagState.open = false"
+    >
+      <div v-if="tagState.asset" class="mb-3 rounded-card bg-neutral-50 border border-neutral-100 px-3.5 py-2.5">
+        <p class="text-caption font-medium text-neutral-900 truncate">{{ tagState.asset.name }}</p>
+        <p class="mt-0.5 text-micro text-neutral-500">#{{ tagState.asset.assetId }}</p>
+      </div>
+
+      <CategoryTree
+        mode="tags"
+        :checked="tagState.ids"
+        editable
+        @update:checked="(value) => (tagState.ids = value)"
+      />
+
+      <template #footer>
+        <button type="button" class="btn btn-secondary btn-sm" @click="tagState.open = false">取消</button>
+        <button type="button" class="btn btn-primary btn-sm" @click="saveTags">保存标签</button>
       </template>
     </BaseModal>
   </div>

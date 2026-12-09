@@ -88,14 +88,14 @@ const bodyTypes = [
   ['AdminLoginInput', '/api/auth/admin-login', 'post'],
   ['EmployeeLoginInput', '/api/auth/employee-login', 'post'],
   ['ChangePasswordInput', '/api/account/password', 'put'],
-  ['AdminAccountInput', '/api/admin/accounts', 'post'],
-  ['AdminAccountStatusInput', '/api/admin/accounts/{id}/status', 'put'],
-  ['CreateAssetInput', '/api/admin/assets', 'post'],
-  ['UploadInput', '/api/admin/upload-sessions', 'post'],
-  ['TaskInput', '/api/admin/tasks', 'post'],
+  ['AdminAccountInput', '/api/dssczt/accounts', 'post'],
+  ['AdminAccountStatusInput', '/api/dssczt/accounts/{id}/status', 'put'],
+  ['CreateAssetInput', '/api/dssczt/assets', 'post'],
+  ['UploadInput', '/api/dssczt/upload-sessions', 'post'],
+  ['TaskInput', '/api/dssczt/tasks', 'post'],
   ['DownloadInput', '/api/assets/{id}/download', 'post'],
-  ['BatchDeleteInput', '/api/admin/assets/batch-delete', 'post'],
-  ['BatchPreviewInput', '/api/admin/assets/previews', 'post'],
+  ['BatchDeleteInput', '/api/dssczt/assets/batch-delete', 'post'],
+  ['BatchPreviewInput', '/api/dssczt/assets/previews', 'post'],
 ]
 
 /**

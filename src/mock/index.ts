@@ -23,6 +23,8 @@ import type {
   User,
 } from '../api/types'
 import { mockAdminUser, mockEmployeeUser } from './accounts'
+import { UNCATEGORIZED_ID } from '../stores/categoryTree'
+import { nowApiDateTime } from '../utils/format'
 
 export interface MockRequestOptions {
   method?: string
@@ -119,6 +121,7 @@ function buildAsset(seed: AssetSeed): AdminAsset {
     // 任务素材都由任务发布流程产生，关联任务；普通素材无任务
     taskId: seed.type === 'ARCHIVE' ? '1' : '',
     storageProvider: 'OSS',
+    folderIds: [],
     fileLocator: {
       bucket: 'shining-house-assets',
       corpId: 'ding-corp-7f2a',
@@ -235,10 +238,57 @@ const tasks: Task[] = taskSeeds.map((seed, index) => ({
   claimCount: seed.claimCount,
   claimed: seed.claimed,
   claimedAt: seed.claimedAt,
+  status: index === 2 ? 'OFFLINE' : 'PUBLISHED',
+  folderId: null,
   // 演示一个已截止任务，便于查看列表徽章与详情状态
   deadlineAt: index === 1 ? '2026-10-20 23:59:59' : null,
   expired: index === 1,
 }))
+
+/* ---------------- 自定义文件夹（v3.5.0，演示内存树） ---------------- */
+interface MockFolder {
+  id: string
+  parentId: string | null
+  name: string
+}
+
+const mockFolders: MockFolder[] = []
+let folderSeq = 0
+
+/** 与后端一致的公开编号格式：F_ + 24 位十六进制 */
+function newFolderId(): string {
+  return `F_${String(++folderSeq).padStart(24, '0').toUpperCase()}`
+}
+
+function folderAssets(folderId: string): AdminAsset[] {
+  return assets.filter((item) => (item.folderIds ?? []).includes(folderId) && item.status !== 'DELETED')
+}
+
+function folderTree(parentId: string | null = null): unknown[] {
+  return mockFolders
+    .filter((folder) => folder.parentId === parentId)
+    .map((folder) => ({
+      id: folder.id,
+      parentId: folder.parentId,
+      name: folder.name,
+      assetCount: folderAssets(folder.id).length,
+      children: folderTree(folder.id),
+    }))
+}
+
+function findFolder(id: string): MockFolder | undefined {
+  return mockFolders.find((folder) => folder.id === id)
+}
+
+function ensureFolder(parentId: string | null, name: string): MockFolder {
+  const existing = mockFolders.find(
+    (folder) => folder.parentId === parentId && folder.name === name,
+  )
+  if (existing) return existing
+  const folder: MockFolder = { id: newFolderId(), parentId, name }
+  mockFolders.push(folder)
+  return folder
+}
 
 const taskAssets: Asset[] = taskSeeds.map((seed) => assets[seed.assetIndex])
 
@@ -448,7 +498,9 @@ export function mockRequest<T>(path: string, options: MockRequestOptions = {}): 
   const method = (options.method || 'GET').toUpperCase()
   const query = options.query ?? {}
   const body = (options.body ?? {}) as Record<string, unknown>
-  const segments = path.split('/').filter(Boolean)
+  const rawSegments = path.split('/').filter(Boolean)
+  // v3.5.0 管理业务统一在 /dssczt 下；补回 admin 段以复用原有管理分支
+  const segments = rawSegments[0] === 'dssczt' ? ['admin', ...rawSegments.slice(1)] : rawSegments
   const page = num(query.page, 1)
   const pageSize = Math.min(num(query.pageSize, 20), 100)
   const keyword = str(query.keyword).trim()
@@ -485,8 +537,11 @@ export function mockRequest<T>(path: string, options: MockRequestOptions = {}): 
     if (segments.length === 1 && method === 'GET') {
       let list = assets.filter((item) => item.status === 'PUBLISHED')
       const category = str(query.categoryCode)
+      const folderId = str(query.folderId)
       const assetType = str(query.assetType)
       if (category) list = list.filter((item) => item.categoryCode === category)
+      if (folderId === UNCATEGORIZED_ID) list = list.filter((item) => (item.folderIds ?? []).length === 0)
+      else if (folderId) list = list.filter((item) => (item.folderIds ?? []).includes(folderId))
       if (assetType) list = list.filter((item) => item.assetType === assetType)
       if (keyword) list = list.filter((item) => includesKeyword(item.name, keyword) || includesKeyword(item.originalFilename, keyword))
       return paginate(list, page, pageSize) as unknown as T
@@ -560,15 +615,99 @@ export function mockRequest<T>(path: string, options: MockRequestOptions = {}): 
       return dashboard as unknown as T
     }
 
+    if (section === 'asset-folders') {
+      if (segments.length === 2 && method === 'GET') {
+        return { items: folderTree() } as unknown as T
+      }
+      if (segments.length === 3 && segments[2] === 'summary' && method === 'GET') {
+        const alive = assets.filter((item) => item.status !== 'DELETED')
+        return {
+          uncategorizedCount: alive.filter((item) => (item.folderIds ?? []).length === 0).length,
+          totalCount: alive.length,
+        } as unknown as T
+      }
+      if (segments.length === 2 && method === 'POST') {
+        const name = str(body.name).trim()
+        if (!name) throw new Error('请输入文件夹名称')
+        const parentId = body.parentId ? str(body.parentId) : null
+        if (parentId && !findFolder(parentId)) throw new Error('父文件夹不存在')
+        if (mockFolders.some((folder) => folder.parentId === parentId && folder.name === name)) {
+          throw new Error('同级文件夹名称已存在')
+        }
+        const folder: MockFolder = { id: newFolderId(), parentId, name }
+        mockFolders.push(folder)
+        return { ...folder, assetCount: 0, children: [] } as unknown as T
+      }
+      if (segments.length === 3 && method === 'PUT') {
+        const folder = findFolder(segments[2])
+        if (!folder) throw new Error('文件夹不存在')
+        const name = str(body.name).trim()
+        if (!name) throw new Error('请输入文件夹名称')
+        if (mockFolders.some((item) => item.id !== folder.id && item.parentId === folder.parentId && item.name === name)) {
+          throw new Error('同级文件夹名称已存在')
+        }
+        folder.name = name
+        return { ...folder, assetCount: folderAssets(folder.id).length, children: [] } as unknown as T
+      }
+      if (segments.length === 4 && segments[3] === 'move' && method === 'PUT') {
+        const folder = findFolder(segments[2])
+        if (!folder) throw new Error('文件夹不存在')
+        const parentId = body.parentId ? str(body.parentId) : null
+        if (parentId && !findFolder(parentId)) throw new Error('目标文件夹不存在')
+        if (parentId === folder.id) throw new Error('不能移动到自身')
+        folder.parentId = parentId
+        return { ...folder, assetCount: folderAssets(folder.id).length, children: [] } as unknown as T
+      }
+      if (segments.length === 3 && method === 'DELETE') {
+        const folder = findFolder(segments[2])
+        if (!folder) throw new Error('文件夹不存在')
+        mockFolders.splice(mockFolders.indexOf(folder), 1)
+        // 子文件夹上移，重名加后缀
+        for (const child of mockFolders.filter((item) => item.parentId === folder.id)) {
+          child.parentId = folder.parentId
+          let candidate = child.name
+          let index = 2
+          while (
+            mockFolders.some(
+              (item) => item !== child && item.parentId === child.parentId && item.name === candidate,
+            )
+          ) {
+            candidate = `${child.name} (${index})`
+            index += 1
+          }
+          child.name = candidate
+        }
+        for (const asset of assets) {
+          if (asset.folderIds?.includes(folder.id)) {
+            asset.folderIds = asset.folderIds.filter((id) => id !== folder.id)
+          }
+        }
+        return undefined as unknown as T
+      }
+    }
+
     if (section === 'assets') {
+      if (segments.length === 4 && segments[3] === 'folders' && method === 'PUT') {
+        const asset = assets.find((item) => item.assetId === segments[2])
+        if (!asset) throw new Error('素材不存在')
+        if (!Array.isArray(body.folderIds)) throw new Error('folderIds 不能为空')
+        const ids = (body.folderIds as unknown[]).map((value) => str(value))
+        for (const id of ids) if (!findFolder(id)) throw new Error('文件夹不存在')
+        asset.folderIds = [...new Set(ids)]
+        return { assetId: asset.assetId, folderIds: asset.folderIds } as unknown as T
+      }
+
       if (segments.length === 2 && method === 'GET') {
         let list = [...assets]
         const category = str(query.categoryCode)
+        const folderId = str(query.folderId)
         const assetType = str(query.assetType)
         const status = str(query.status)
         const provider = str(query.storageProvider)
         const exactAssetId = str(query.assetId)
         if (category) list = list.filter((item) => item.categoryCode === category)
+        if (folderId === UNCATEGORIZED_ID) list = list.filter((item) => (item.folderIds ?? []).length === 0)
+        else if (folderId) list = list.filter((item) => (item.folderIds ?? []).includes(folderId))
         if (assetType) list = list.filter((item) => item.assetType === assetType)
         if (status) list = list.filter((item) => item.status === status)
         if (provider) list = list.filter((item) => item.storageProvider === provider)
@@ -586,6 +725,8 @@ export function mockRequest<T>(path: string, options: MockRequestOptions = {}): 
 
       if (segments.length === 2 && method === 'POST') {
         const name = str(body.name) || '未命名素材'
+        const folderId = str(body.folderId)
+        if (!folderId || !findFolder(folderId)) throw new Error('请选择有效的目标文件夹')
         const assetId = toAssetId(++assetSeq)
         // 素材类型 / 分类 / MIME 沿用上传会话，ZIP 素材包才能正确落成 ARCHIVE
         const session = sessions.get(str(body.uploadSessionId))
@@ -605,6 +746,7 @@ export function mockRequest<T>(path: string, options: MockRequestOptions = {}): 
           publishedAt: null,
           taskId: '',
           storageProvider: 'OSS',
+          folderIds: [folderId],
           fileLocator: {
             bucket: 'shining-house-assets',
             corpId: 'ding-corp-7f2a',
@@ -759,6 +901,14 @@ export function mockRequest<T>(path: string, options: MockRequestOptions = {}): 
         employee.status = str(body.status) === 'DISABLED' ? 'DISABLED' : 'ACTIVE'
         return employee as unknown as T
       }
+
+      if (segments.length === 4 && segments[3] === 'password-reset' && method === 'POST') {
+        const employee = mockEmployees.find((item) => item.userId === segments[2])
+        if (!employee) throw new Error('员工不存在')
+        if (!employee.employeeId) throw new Error('员工档案缺少工号，无法重置密码')
+        employee.mustChangePassword = true
+        return employee as unknown as T
+      }
     }
 
     if (section === 'upload-sessions') {
@@ -804,7 +954,7 @@ export function mockRequest<T>(path: string, options: MockRequestOptions = {}): 
 
     if (section === 'tasks') {
       if (segments.length === 2 && method === 'GET') {
-        let list = [...tasks]
+        let list = tasks.filter((item) => item.status !== 'DELETED')
         if (keyword) list = list.filter((item) => includesKeyword(item.title, keyword))
         return paginate(list, page, pageSize) as unknown as T
       }
@@ -812,31 +962,60 @@ export function mockRequest<T>(path: string, options: MockRequestOptions = {}): 
       if (segments.length === 2 && method === 'POST') {
         const id = String(++taskSeq)
         const deadlineAt = str(body.deadlineAt) || null
+        const title = str(body.title) || '未命名任务'
+        // 后端在发布事务里创建「任务素材 / <标题>」目录
+        const root = ensureFolder(null, '任务素材')
+        const folder = ensureFolder(root.id, title.slice(0, 40))
         const created: Task = {
           id,
-          title: str(body.title) || '未命名任务',
+          title,
           content: str(body.content),
           publishedAt: NOW,
           claimCount: 0,
           claimed: false,
           claimedAt: null,
+          status: 'PUBLISHED',
+          folderId: folder.id,
           deadlineAt,
           expired: false,
         }
         tasks.unshift(created)
         taskAssets.unshift(assets[0])
+        assets[0].folderIds = [folder.id]
         const result: TaskResult = {
           taskId: id,
           activityAssetId: assets[0].assetId,
           publishedAt: NOW,
           deadlineAt,
           expired: false,
+          folderId: folder.id,
         }
         return result as unknown as T
       }
 
       const index = tasks.findIndex((item) => item.id === segments[2])
       if (index < 0) throw new Error('任务不存在')
+
+      if (segments.length === 3 && method === 'DELETE') {
+        tasks[index] = { ...tasks[index], status: 'DELETED' }
+        const activity = taskAssets[index]
+        if (activity) activity.status = 'DELETED'
+        return tasks[index] as unknown as T
+      }
+
+      if (segments.length === 4 && segments[3] === 'offline' && method === 'POST') {
+        tasks[index] = { ...tasks[index], status: 'OFFLINE' }
+        const activity = taskAssets[index]
+        if (activity) activity.status = 'OFFLINE'
+        return tasks[index] as unknown as T
+      }
+
+      if (segments.length === 4 && segments[3] === 'online' && method === 'POST') {
+        tasks[index] = { ...tasks[index], status: 'PUBLISHED' }
+        const activity = taskAssets[index]
+        if (activity) activity.status = 'PUBLISHED'
+        return tasks[index] as unknown as T
+      }
 
       if (segments.length === 3 && method === 'GET') {
         return toDetail(index) as unknown as T
@@ -849,7 +1028,8 @@ export function mockRequest<T>(path: string, options: MockRequestOptions = {}): 
         tasks[index] = {
           ...tasks[index],
           deadlineAt,
-          expired: deadlineAt ? deadlineAt < NOW : false,
+          // 用真实当前时间比较：下架时前端会传「刚才」，才能立刻变成已截止
+          expired: deadlineAt ? deadlineAt < nowApiDateTime() : false,
         }
         return tasks[index] as unknown as T
       }

@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { adminTaskApi } from '../../api'
 import type { Task } from '../../api/types'
 import { formatDateTime } from '../../utils/format'
+import { useToast } from '../../composables/useToast'
 import PageHeader from '../../components/ui/PageHeader.vue'
 import BaseIcon from '../../components/ui/BaseIcon.vue'
+import BaseModal from '../../components/ui/BaseModal.vue'
 import EmptyState from '../../components/ui/EmptyState.vue'
 import PaginationBar from '../../components/ui/PaginationBar.vue'
 
@@ -61,6 +63,65 @@ async function load() {
 }
 
 onMounted(load)
+
+const { success, error: toastError } = useToast()
+const actionId = ref('')
+
+const TASK_STATUS_LABEL: Record<string, string> = {
+  PUBLISHED: '已发布',
+  OFFLINE: '已下架',
+  DELETING: '删除中',
+  DELETED: '已删除',
+}
+
+function taskStatusLabel(status: string | undefined): string {
+  return status ? TASK_STATUS_LABEL[status] ?? status : '已发布'
+}
+
+/** 下架 / 重新上架（v3.5.0 起是独立状态，不再改截止时间） */
+async function toggleOffline(item: Task) {
+  if (actionId.value) return
+  actionId.value = item.id
+  const offline = item.status !== 'OFFLINE'
+  try {
+    if (offline) await adminTaskApi.offline(item.id)
+    else await adminTaskApi.online(item.id)
+    success(offline ? '任务已下架' : '任务已重新上架')
+    await load()
+  } catch (error) {
+    toastError(error instanceof Error ? error.message : '操作失败，请重试')
+  } finally {
+    actionId.value = ''
+  }
+}
+
+/* ---------------- 删除任务 ---------------- */
+
+const removeState = reactive({
+  open: false,
+  submitting: false,
+  task: null as Task | null,
+})
+
+function openRemove(item: Task) {
+  removeState.task = item
+  removeState.open = true
+}
+
+async function confirmRemove() {
+  if (!removeState.task || removeState.submitting) return
+  removeState.submitting = true
+  try {
+    await adminTaskApi.remove(removeState.task.id)
+    success('任务已删除')
+    removeState.open = false
+    await load()
+  } catch (error) {
+    toastError(error instanceof Error ? error.message : '删除失败，请刷新后重试')
+  } finally {
+    removeState.submitting = false
+  }
+}
 </script>
 
 <template>
@@ -122,9 +183,10 @@ onMounted(load)
           <thead>
             <tr>
               <th>任务标题</th>
+              <th>状态</th>
               <th>领取人数</th>
               <th>发布时间</th>
-              <th class="w-28">操作</th>
+              <th class="w-48">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -134,16 +196,42 @@ onMounted(load)
                 <p class="text-micro text-neutral-400">#{{ item.id }}</p>
               </td>
               <td>
+                <span
+                  class="badge"
+                  :class="
+                    item.status === 'OFFLINE'
+                      ? 'badge-neutral'
+                      : item.status === 'DELETING' || item.status === 'DELETED'
+                        ? 'badge-danger'
+                        : 'badge-success'
+                  "
+                >
+                  {{ taskStatusLabel(item.status) }}
+                </span>
+                <span v-if="item.expired && item.status !== 'OFFLINE'" class="badge badge-danger ml-1">已截止</span>
+              </td>
+              <td>
                 <span class="badge" :class="item.claimCount > 0 ? 'badge-claimed' : 'badge-neutral'">
                   {{ item.claimCount }} 人
                 </span>
-                <span v-if="item.expired" class="badge badge-danger ml-1">已截止</span>
               </td>
               <td class="text-caption whitespace-nowrap">{{ formatDateTime(item.publishedAt) }}</td>
               <td>
-                <button type="button" class="btn-row" @click="router.push(`/portal/tasks/${item.id}`)">
-                  详情
-                </button>
+                <div class="flex items-center gap-1">
+                  <button type="button" class="btn-row" @click="router.push(`/portal/tasks/${item.id}`)">
+                    详情
+                  </button>
+                  <button
+                    type="button"
+                    class="btn-row"
+                    :class="item.status === 'OFFLINE' ? 'is-primary' : 'is-danger'"
+                    :disabled="actionId === item.id"
+                    @click="toggleOffline(item)"
+                  >
+                    {{ actionId === item.id ? '处理中…' : item.status === 'OFFLINE' ? '上架' : '下架' }}
+                  </button>
+                  <button type="button" class="btn-row is-danger" @click="openRemove(item)">删除</button>
+                </div>
               </td>
             </tr>
           </tbody>
@@ -157,5 +245,24 @@ onMounted(load)
         @update:page="(value) => (page = value)"
       />
     </template>
+
+    <!-- 删除任务确认 -->
+    <BaseModal :open="removeState.open" title="删除任务" :width="460" @close="removeState.open = false">
+      <p class="text-caption text-neutral-600">删除「{{ removeState.task?.title }}」后：</p>
+      <ul class="mt-2 space-y-1 text-caption text-neutral-500">
+        <li>· 同时删除任务活动包及包内素材，并清理存储文件</li>
+        <li>· 领取记录、下载记录与操作日志保留</li>
+        <li>· 任务目录不会自动删除，可能留下空文件夹</li>
+      </ul>
+      <p class="mt-3 text-caption text-feedback-danger">此操作不可撤销，是否继续？</p>
+      <template #footer>
+        <button type="button" class="btn btn-secondary btn-sm" :disabled="removeState.submitting" @click="removeState.open = false">
+          取消
+        </button>
+        <button type="button" class="btn btn-danger btn-sm" :disabled="removeState.submitting" @click="confirmRemove">
+          {{ removeState.submitting ? '删除中…' : '确认删除' }}
+        </button>
+      </template>
+    </BaseModal>
   </div>
 </template>

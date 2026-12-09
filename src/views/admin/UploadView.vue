@@ -1,6 +1,8 @@
 <script setup lang="ts">
+// 素材上传已迁到「素材管理」页的弹窗（UploadDialog），本页只负责发布任务。
+// 下面的 material 分支保留但不可达（mode 固定为 task），避免大范围删除引入回归。
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRouter } from 'vue-router'
 import { adminAssetApi, adminTaskApi, categoryApi } from '../../api'
 import type { AssetType, Category, CategoryCode } from '../../api/types'
 import { makeRequestId, runUpload } from '../../composables/useUpload'
@@ -52,11 +54,11 @@ interface PickedFile {
   percent: number
 }
 
-const route = useRoute()
 const router = useRouter()
 const { success } = useToast()
 
-const mode = ref<Mode>('material')
+/** 素材上传已迁到「素材管理」页的弹窗，这里只负责发布任务 */
+const mode = ref<Mode>('task')
 const categories = ref<Category[]>([])
 /** 分类接口加载中：用于显示骨架，避免加载中被当成失败 */
 const categoriesLoading = ref(true)
@@ -445,17 +447,6 @@ function clearFiles() {
   errorMessage.value = ''
 }
 
-function switchMode(next: Mode) {
-  if (mode.value === next || submitting.value) return
-  mode.value = next
-  errorMessage.value = ''
-  resultMessage.value = ''
-  resultLink.value = null
-  noticeMessage.value = ''
-  // 任务包只接受单个 ZIP，切换模式时清掉素材清单避免误上传
-  clearFiles()
-}
-
 onBeforeUnmount(() => files.value.forEach(releasePreview))
 
 const largeFiles = computed(() => files.value.filter((item) => item.file.size > LARGE_FILE_BYTES))
@@ -534,6 +525,8 @@ async function submitMaterial() {
       const created = await adminAssetApi.create({
         name: entry.name.trim(),
         uploadSessionId: session.id,
+        // 素材上传已迁到「素材管理」弹窗，此分支不可达；只为满足必填参数
+        folderId: '',
       })
       if (publishAfterUpload.value) {
         try {
@@ -618,6 +611,7 @@ async function submitTask() {
       deadlineAt: task.deadlineAt ? toApiDateTime(task.deadlineAt) : undefined,
     })
 
+    // 任务素材归档目录由后端在发布事务里创建，前端不再本地建目录
     file.status = 'done'
     file.percent = 100
     success('任务已发布')
@@ -665,36 +659,14 @@ async function loadCategories(force = false) {
 }
 
 onMounted(() => {
-  if (route.query.mode === 'task') mode.value = 'task'
   loadCategories()
 })
 </script>
 
 <template>
   <div class="animate-fade-up">
-    <PageHeader title="素材入库" subtitle="上传图片、视频、压缩包或活动包，文件由 OSS 托管并受控分发" />
+    <PageHeader title="发布任务" subtitle="上传活动包并发布任务，门店员工可在小程序领取下载" />
 
-    <!-- 模式切换 -->
-    <div class="flex items-center gap-2 mb-5">
-      <button
-        type="button"
-        class="flex items-center gap-2 h-11 px-5 rounded-control text-body font-medium transition-colors duration-fast"
-        :class="mode === 'material' ? 'bg-brand-100 text-brand-600' : 'bg-neutral-0 text-neutral-600 border border-neutral-200 hover:bg-neutral-50'"
-        @click="switchMode('material')"
-      >
-        <BaseIcon name="image" :size="16" />
-        上传素材
-      </button>
-      <button
-        type="button"
-        class="flex items-center gap-2 h-11 px-5 rounded-control text-body font-medium transition-colors duration-fast"
-        :class="mode === 'task' ? 'bg-brand-100 text-brand-600' : 'bg-neutral-0 text-neutral-600 border border-neutral-200 hover:bg-neutral-50'"
-        @click="switchMode('task')"
-      >
-        <BaseIcon name="clipboard" :size="16" />
-        上传活动包并发布任务
-      </button>
-    </div>
 
     <div
       class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_380px]
@@ -857,6 +829,10 @@ onMounted(() => {
           <div>
             <label class="label" for="task-title">任务标题</label>
             <input id="task-title" v-model="task.title" class="input" type="text" placeholder="例如：情人节活动素材领取" maxlength="200" />
+            <p class="help-text">
+              发布后素材会保存在
+              <span class="font-medium text-neutral-700">任务素材 / {{ task.title.trim() || '（按任务标题命名）' }}</span>
+            </p>
           </div>
 
           <div>

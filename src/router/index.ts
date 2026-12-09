@@ -35,6 +35,13 @@ const router = createRouter({
           meta: { title: '素材管理', role: 'ADMIN', wide: true },
         },
         {
+          // 必须放在 :id 之前，否则会被详情路由抢走
+          path: 'portal/assets/all',
+          name: 'admin-all-assets',
+          component: () => import('../views/admin/AdminAssetsView.vue'),
+          meta: { title: '素材总览', role: 'ADMIN', wide: true },
+        },
+        {
           path: 'portal/assets/:id',
           name: 'admin-asset-detail',
           component: () => import('../views/admin/AdminAssetDetailView.vue'),
