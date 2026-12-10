@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { logApi } from '../../api'
+import { folderApi, logApi } from '../../api'
 import type { Operation } from '../../api/types'
-import { actionLabel, formatDateTime, nextDayStart, statusLabel, targetTypeLabel } from '../../utils/format'
+import { actionLabel, formatDateTime, nextDayStart, targetTypeLabel } from '../../utils/format'
+import { folderPathLabels, needsLegacyFolderNames, operationNumber, operationStateLines } from '../../utils/operation'
 import PageHeader from '../../components/ui/PageHeader.vue'
 import BaseDrawer from '../../components/ui/BaseDrawer.vue'
 import BaseIcon from '../../components/ui/BaseIcon.vue'
@@ -16,6 +17,32 @@ const pageSize = ref(20)
 const loading = ref(true)
 const errorMessage = ref('')
 const selected = ref<Operation | null>(null)
+const folderPaths = ref(new Map<string, string>())
+const foldersLoading = ref(false)
+const foldersLoaded = ref(false)
+const foldersError = ref(false)
+const legacyFolders = computed(() => selected.value !== null && needsLegacyFolderNames(selected.value))
+const beforeLines = computed(() => selected.value ? operationStateLines(selected.value, 'before', folderPaths.value) : [])
+const afterLines = computed(() => selected.value ? operationStateLines(selected.value, 'after', folderPaths.value) : [])
+
+async function loadLegacyFolders() {
+  if (foldersLoading.value || foldersLoaded.value) return
+  foldersLoading.value = true
+  foldersError.value = false
+  try {
+    const result = await folderApi.tree()
+    folderPaths.value = folderPathLabels(result.items)
+    foldersLoaded.value = true
+  } catch {
+    foldersError.value = true
+  } finally {
+    foldersLoading.value = false
+  }
+}
+
+watch(selected, operation => {
+  if (operation && needsLegacyFolderNames(operation)) loadLegacyFolders()
+})
 
 const filters = reactive({
   operatorId: '',
@@ -214,7 +241,10 @@ onMounted(load)
           </thead>
           <tbody>
             <tr v-for="item in items" :key="item.id">
-              <td class="text-caption whitespace-nowrap">{{ formatDateTime(item.operatedAt) }}</td>
+              <td class="text-caption whitespace-nowrap">
+                {{ formatDateTime(item.operatedAt) }}
+                <p class="mt-1 font-mono text-micro text-neutral-500">{{ operationNumber(item) }}</p>
+              </td>
               <td class="text-caption">{{ actionLabel(item.action) }}</td>
               <td>
                 <p class="text-body text-neutral-900 truncate max-w-[240px]">
@@ -253,7 +283,7 @@ onMounted(load)
           <span class="badge" :class="selected.result === 'SUCCESS' ? 'badge-claimed' : 'badge-failed'">
             {{ selected.result === 'SUCCESS' ? '成功' : '失败' }}
           </span>
-          <span class="badge badge-neutral">#{{ selected.id }}</span>
+          <span class="badge badge-neutral max-w-full break-all font-mono">{{ operationNumber(selected) }}</span>
         </div>
 
         <div class="rounded-card bg-neutral-50 border border-neutral-100 p-4">
@@ -275,17 +305,28 @@ onMounted(load)
 
         <div>
           <h3 class="section-title">状态变化</h3>
-          <div class="mt-3 flex items-center gap-3">
-            <div class="flex-1 rounded-control border border-neutral-200 px-3 py-2">
+          <div class="mt-3 grid grid-cols-1 items-center gap-3 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+            <div class="min-w-0 rounded-control border border-neutral-200 px-3 py-2">
               <p class="text-micro text-neutral-500">操作前</p>
-              <p class="text-caption text-neutral-900">{{ statusLabel(selected.beforeState) || '—' }}</p>
+              <ul class="mt-1 space-y-1 text-caption text-neutral-900">
+                <li v-for="(line, index) in beforeLines" :key="index" class="break-words [overflow-wrap:anywhere]">{{ line }}</li>
+              </ul>
             </div>
-            <BaseIcon name="arrow-right" :size="16" class="text-neutral-400" />
-            <div class="flex-1 rounded-control border border-neutral-200 px-3 py-2">
+            <BaseIcon name="arrow-right" :size="16" class="hidden text-neutral-400 sm:block" />
+            <div class="min-w-0 rounded-control border border-neutral-200 px-3 py-2">
               <p class="text-micro text-neutral-500">操作后</p>
-              <p class="text-caption text-neutral-900">{{ statusLabel(selected.afterState) || '—' }}</p>
+              <ul class="mt-1 space-y-1 text-caption text-neutral-900">
+                <li v-for="(line, index) in afterLines" :key="index" class="break-words [overflow-wrap:anywhere]">{{ line }}</li>
+              </ul>
             </div>
           </div>
+          <p v-if="legacyFolders" class="mt-2 text-micro text-neutral-500">
+            {{ foldersLoading ? '正在匹配文件夹名称…' : '历史日志未保存名称快照，按当前目录路径匹配，可能与操作当时不同。' }}
+            <template v-if="foldersError">
+              名称加载失败，暂保留编号。
+              <button type="button" class="text-brand-600 underline" @click="loadLegacyFolders">重试</button>
+            </template>
+          </p>
         </div>
 
         <div>

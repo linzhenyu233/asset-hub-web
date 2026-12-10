@@ -21,6 +21,12 @@ export type OperationAction =
   | 'TASK_DEADLINE'
   | 'ACCOUNT_CREATE'
   | 'ACCOUNT_STATUS'
+  | 'ACCOUNT_PASSWORD_RESET'
+  | 'FOLDER_CREATE'
+  | 'FOLDER_RENAME'
+  | 'FOLDER_MOVE'
+  | 'FOLDER_DELETE'
+  | 'ASSET_FOLDER_SET'
 export type OperationResult = 'SUCCESS' | 'FAILED'
 export type AdminAccountStatus = 'ACTIVE' | 'DISABLED'
 
@@ -418,9 +424,14 @@ export type DownloadLogPage = Page<DownloadLog>
 
 export interface Operation {
   id: string
+  /** 日志展示编号；旧后端尚未升级时可能不返回，不应回退显示数据库主键 */
+  operationId?: string
   action: OperationAction
   afterState: string
   beforeState: string
+  /** 文件夹操作当时的完整路径快照；旧日志不返回，空数组表示未分类 */
+  beforeFolderPaths?: string[]
+  afterFolderPaths?: string[]
   errorCode?: string
   errorMessage?: string
   fileLocatorSnapshot: Locator

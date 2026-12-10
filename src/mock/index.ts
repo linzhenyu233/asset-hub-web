@@ -343,6 +343,7 @@ const operations: Operation[] = assets.slice(0, 8).map((asset, index) => {
   const action = index % 3 === 0 ? 'UPLOAD' : index % 3 === 1 ? 'PUBLISH' : 'OFFLINE'
   return {
     id: String(++operationSeq),
+    operationId: `OP-202610${String(10 + index).padStart(2, '0')}-${String(1000 + index).padStart(10, '0')}`,
     action,
     afterState: action === 'UPLOAD' ? 'DRAFT' : action === 'PUBLISH' ? 'PUBLISHED' : 'OFFLINE',
     beforeState: action === 'UPLOAD' ? '' : 'PUBLISHED',
@@ -365,6 +366,7 @@ operations.push(
   {
     id: String(++operationSeq),
     action: 'TASK_PUBLISH',
+    operationId: 'OP-20261025-A7K2M9Q4B6',
     afterState: 'PUBLISHED',
     beforeState: '',
     fileLocatorSnapshot: {},
@@ -381,6 +383,7 @@ operations.push(
   {
     id: String(++operationSeq),
     action: 'ACCOUNT_CREATE',
+    operationId: 'OP-20261026-B8M3N0R5C7',
     afterState: 'ACTIVE',
     beforeState: '',
     fileLocatorSnapshot: {},
