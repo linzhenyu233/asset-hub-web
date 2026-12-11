@@ -33,7 +33,9 @@ const filtered = computed(() => {
   if (!value) return items.value
   return items.value.filter(
     (item) =>
-      item.username.toLowerCase().includes(value) || item.displayName.toLowerCase().includes(value),
+      item.username.toLowerCase().includes(value) ||
+      item.displayName.toLowerCase().includes(value) ||
+      item.userId.toLowerCase().includes(value),
   )
 })
 
@@ -229,7 +231,7 @@ onMounted(() => {
       </div>
       <div class="relative w-full sm:w-[280px]">
         <BaseIcon name="search" :size="16" class="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
-        <input v-model="keyword" class="input pl-9" type="search" placeholder="搜索账号或姓名" />
+        <input v-model="keyword" class="input pl-9" type="search" placeholder="搜索账号、姓名或 user_id" />
       </div>
     </div>
 
@@ -304,6 +306,7 @@ onMounted(() => {
                 </span>
                 <div class="min-w-0">
                   <p class="text-body font-medium text-neutral-900 truncate">{{ account.username }}</p>
+                  <p class="text-micro text-neutral-400 font-mono truncate">#{{ account.userId }}</p>
                 </div>
               </div>
             </td>
