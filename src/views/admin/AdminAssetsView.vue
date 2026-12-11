@@ -188,7 +188,7 @@ const folderDialog = reactive({
   name: '',
 })
 
-const folderDelete = reactive({ open: false, node: null as CategoryNode | null })
+const folderDelete = reactive({ open: false, node: null as CategoryNode | null, error: '' })
 
 function openCreateFolder() {
   folderDialog.mode = 'create'
@@ -229,23 +229,31 @@ async function submitFolderDialog() {
 
 function openDeleteFolder(node: CategoryNode) {
   folderDelete.node = node
+  folderDelete.error = ''
   folderDelete.open = true
+}
+
+function closeDeleteFolder() {
+  if (!folderSubmitting.value) folderDelete.open = false
 }
 
 async function confirmDeleteFolder() {
   const node = folderDelete.node
   if (!node || folderSubmitting.value) return
   folderSubmitting.value = true
+  folderDelete.error = ''
   try {
+    const insideDeletedFolder = isSelfOrDescendant(node.id, filters.folderId)
     await folderApi.remove(node.id)
-    success('文件夹已删除')
+    success('文件夹及全部内容已删除')
     folderDelete.open = false
-    if (filters.folderId === node.id) filters.folderId = node.parentId ?? ''
+    if (insideDeletedFolder) filters.folderId = node.parentId ?? ''
     await loadFolders()
     await loadSummary()
     restart()
   } catch (error) {
-    toastError(error instanceof Error ? error.message : '删除失败，请重试')
+    folderDelete.error = `${error instanceof Error ? error.message : '删除未完成'}。已完成的删除不会恢复，可重试删除此文件夹以继续清理。`
+    await Promise.all([loadFolders(), loadSummary(), load()])
   } finally {
     folderSubmitting.value = false
   }
@@ -1407,18 +1415,21 @@ onMounted(async () => {
     </BaseModal>
 
     <!-- 删除文件夹 -->
-    <BaseModal :open="folderDelete.open" title="删除文件夹" :width="420" @close="folderDelete.open = false">
+    <BaseModal :open="folderDelete.open" title="删除文件夹" :width="460" :closable="!folderSubmitting" @close="closeDeleteFolder">
       <p class="text-caption text-neutral-600">删除「{{ folderDelete.node?.name }}」后：</p>
       <ul class="mt-2 space-y-1 text-caption text-neutral-500">
-        <li>· 子文件夹会上移到上一级</li>
-        <li>· 素材本身不会删除，只移除这个文件夹的归属</li>
+        <li>· 该文件夹及全部子文件夹会一起删除</li>
+        <li>· 内部图片、视频、素材包及包内文件会一起删除</li>
+        <li>· 关联任务会一起删除，停止分发</li>
+        <li>· 共用素材在其他文件夹中也会消失，此操作无法撤销</li>
       </ul>
+      <p v-if="folderDelete.error" role="alert" class="mt-3 text-caption text-red-600">{{ folderDelete.error }}</p>
       <template #footer>
         <button type="button" class="btn btn-secondary btn-sm" :disabled="folderSubmitting" @click="folderDelete.open = false">
           取消
         </button>
         <button type="button" class="btn btn-danger btn-sm" :disabled="folderSubmitting" @click="confirmDeleteFolder">
-          {{ folderSubmitting ? '删除中…' : '确认删除' }}
+          {{ folderSubmitting ? '删除中…' : folderDelete.error ? '重试删除' : '删除文件夹及全部内容' }}
         </button>
       </template>
     </BaseModal>

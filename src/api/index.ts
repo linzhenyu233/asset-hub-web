@@ -252,6 +252,7 @@ export const folderApi = {
     }),
 
   /** 删除成功为 204，无响应体 */
+  // 递归删除目录、素材及关联任务；部分失败后可按同一目录重试。
   remove: (id: string) => request<void>(`/dssczt/asset-folders/${id}`, { method: 'DELETE' }),
 }
 

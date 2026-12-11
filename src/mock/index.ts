@@ -664,26 +664,34 @@ export function mockRequest<T>(path: string, options: MockRequestOptions = {}): 
       if (segments.length === 3 && method === 'DELETE') {
         const folder = findFolder(segments[2])
         if (!folder) throw new Error('文件夹不存在')
-        mockFolders.splice(mockFolders.indexOf(folder), 1)
-        // 子文件夹上移，重名加后缀
-        for (const child of mockFolders.filter((item) => item.parentId === folder.id)) {
-          child.parentId = folder.parentId
-          let candidate = child.name
-          let index = 2
-          while (
-            mockFolders.some(
-              (item) => item !== child && item.parentId === child.parentId && item.name === candidate,
-            )
-          ) {
-            candidate = `${child.name} (${index})`
-            index += 1
-          }
-          child.name = candidate
+        const removedFolders = new Set<string>()
+        function collect(id: string) {
+          if (removedFolders.has(id)) return
+          removedFolders.add(id)
+          for (const child of mockFolders.filter((item) => item.parentId === id)) collect(child.id)
         }
-        for (const asset of assets) {
-          if (asset.folderIds?.includes(folder.id)) {
-            asset.folderIds = asset.folderIds.filter((id) => id !== folder.id)
+        collect(folder.id)
+        const removedAssets = new Set(assets.filter((asset) => asset.folderIds?.some((id) => removedFolders.has(id))).map((asset) => asset.assetId))
+        tasks.forEach((task, index) => {
+          const activity = taskAssets[index]
+          if ((task.folderId && removedFolders.has(task.folderId)) || (activity && removedAssets.has(activity.assetId))) {
+            task.status = 'DELETED'
+            task.folderId = null
+            if (activity) removedAssets.add(activity.assetId)
           }
+        })
+        for (const asset of assets) {
+          if (removedAssets.has(asset.assetId)) {
+            asset.status = 'DELETED'
+            for (const child of asset.children ?? []) {
+              child.status = 'DELETED'
+              packageChildren.delete(child.assetId)
+            }
+          }
+          asset.folderIds = asset.folderIds?.filter((id) => !removedFolders.has(id))
+        }
+        for (let index = mockFolders.length - 1; index >= 0; index -= 1) {
+          if (removedFolders.has(mockFolders[index].id)) mockFolders.splice(index, 1)
         }
         return undefined as unknown as T
       }
@@ -701,7 +709,7 @@ export function mockRequest<T>(path: string, options: MockRequestOptions = {}): 
       }
 
       if (segments.length === 2 && method === 'GET') {
-        let list = [...assets]
+        let list = assets.filter((asset) => asset.status !== 'DELETING' && asset.status !== 'DELETED')
         const category = str(query.categoryCode)
         const folderId = str(query.folderId)
         const assetType = str(query.assetType)
@@ -806,7 +814,7 @@ export function mockRequest<T>(path: string, options: MockRequestOptions = {}): 
       const id = segments[2]
       if (segments.length === 3 && method === 'GET') {
         const asset = assets.find((item) => item.assetId === id) ?? packageChildren.get(id)
-        if (!asset) throw new Error('素材不存在')
+        if (!asset || asset.status === 'DELETING' || asset.status === 'DELETED') throw new Error('素材不存在')
         return asset as unknown as T
       }
 
@@ -820,7 +828,7 @@ export function mockRequest<T>(path: string, options: MockRequestOptions = {}): 
 
       if (segments.length === 4 && method === 'POST') {
         const asset = assets.find((item) => item.assetId === id) ?? packageChildren.get(id)
-        if (!asset) throw new Error('素材不存在')
+        if (!asset || asset.status === 'DELETING' || asset.status === 'DELETED') throw new Error('素材不存在')
         const action = segments[3]
         if (action === 'publish') {
           asset.status = 'PUBLISHED'
