@@ -2,7 +2,7 @@
 import { computed, watch } from 'vue'
 import { resolveFileUrl } from '../../api/client'
 import type { PreviewResult } from '../../api/types'
-import { useAssetPreview } from '../../composables/useAssetPreview'
+import { previewImageUrl, useAssetPreview } from '../../composables/useAssetPreview'
 import { formatBytes, formatDateTime } from '../../utils/format'
 import BaseIcon from './BaseIcon.vue'
 import BaseModal from './BaseModal.vue'
@@ -26,7 +26,10 @@ const { preview: fetched, loading: fetching, errorMessage, load, reset } = useAs
 
 const preview = computed(() => props.preview ?? fetched.value)
 const loading = computed(() => (props.preview ? false : fetching.value))
+/** 原图地址：只给「新窗口打开」和视频播放用 */
 const src = computed(() => (preview.value ? resolveFileUrl(preview.value.url) : ''))
+/** 图片展示用压缩图（w=720），避免为看一眼拉整份原图 */
+const imageSrc = computed(() => previewImageUrl(preview.value))
 const isVideo = computed(() => preview.value?.mimeType.startsWith('video/') === true)
 const isImage = computed(() => preview.value?.mimeType.startsWith('image/') === true)
 const title = computed(() => props.title || '在线预览')
@@ -72,7 +75,7 @@ watch(
       <!-- 图片用白底：珠宝素材多为透明 PNG，深色底会把主体衬成黑块 -->
       <img
         v-else-if="preview && isImage"
-        :src="src"
+        :src="imageSrc"
         :alt="preview.filename"
         class="block w-full max-h-[62vh] object-contain mx-auto bg-white"
       />
@@ -104,7 +107,7 @@ watch(
     <template #footer>
       <button type="button" class="btn btn-secondary btn-sm" :disabled="!preview" @click="openRaw">
         <BaseIcon name="external" :size="14" />
-        新窗口打开
+        查看原图
       </button>
       <button type="button" class="btn btn-primary btn-sm" @click="close">关闭</button>
     </template>

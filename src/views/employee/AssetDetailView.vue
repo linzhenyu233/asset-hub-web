@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { adminAssetApi, assetApi } from '../../api'
 import { ApiError, resolveFileUrl, triggerDownload } from '../../api/client'
 import type { AdminAsset } from '../../api/types'
-import { useAssetPreview } from '../../composables/useAssetPreview'
+import { previewImageUrl, useAssetPreview } from '../../composables/useAssetPreview'
 import { makeRequestId } from '../../composables/useUpload'
 import { useToast } from '../../composables/useToast'
 import { assetTypeLabel, categoryLabel, formatBytes, formatDateTime } from '../../utils/format'
@@ -34,11 +34,13 @@ const {
 } = useAssetPreview(() => assetId)
 
 const inlineSrc = computed(() => (preview.value ? resolveFileUrl(preview.value.url) : ''))
+/** 图片内联展示用压缩图，原图只在「查看原图」时打开 */
+const inlineImageSrc = computed(() => previewImageUrl(preview.value))
 const inlineIsImage = computed(() => preview.value?.mimeType.startsWith('image/') === true)
 const inlineIsVideo = computed(() => preview.value?.mimeType.startsWith('video/') === true)
 /** 大图解码完成：解码前保留渐变底色，解码后淡入，避免先白闪一下 */
 const inlineImageReady = ref(false)
-watch(inlineSrc, () => {
+watch(inlineImageSrc, () => {
   inlineImageReady.value = false
 })
 
@@ -169,7 +171,7 @@ onMounted(load)
             >
               <img
                 v-if="inlineSrc && inlineIsImage"
-                :src="inlineSrc"
+                :src="inlineImageSrc"
                 :alt="asset.name"
                 class="absolute inset-0 w-full h-full object-contain bg-white cursor-zoom-in"
                 :class="inlineImageReady ? 'animate-fade-in' : 'opacity-0'"
