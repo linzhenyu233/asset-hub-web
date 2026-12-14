@@ -139,6 +139,13 @@ function subCountOf(id: string): number {
   return childrenOf(id).length
 }
 
+/** 含子文件夹的素材总数：后端 assetCount 只算直属，这里递归加总 */
+function assetCountDeep(id: string): number {
+  const node = nodeById(id)
+  if (!node) return 0
+  return childrenOf(id).reduce((sum, child) => sum + assetCountDeep(child.id), node.assetCount)
+}
+
 /* ---------------- 文件夹数据（服务端） ---------------- */
 const folderSubmitting = ref(false)
 
@@ -1024,7 +1031,7 @@ onMounted(async () => {
                       {{ folder.name }}
                     </p>
                     <p class="text-micro text-neutral-400">
-                      {{ folder.assetCount }} 个素材 · {{ subCountOf(folder.id) }} 个子文件夹
+                      {{ assetCountDeep(folder.id) }} 个素材 · {{ subCountOf(folder.id) }} 个子文件夹
                     </p>
                   </div>
                 </div>
