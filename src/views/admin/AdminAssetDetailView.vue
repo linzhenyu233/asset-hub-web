@@ -251,16 +251,10 @@ onMounted(async () => {
       </section>
       <section v-else class="card overflow-hidden">
         <div
-          class="relative aspect-[4/3] w-full overflow-hidden"
-          :class="
-            preview && inlineIsVideo
-              ? 'bg-neutral-900'
-              : inlineImageReady
-                ? 'bg-white'
-                : asset.assetType === 'IMAGE'
-                  ? 'bg-thumb-rose'
-                  : 'bg-thumb-gold'
-          "
+          class="relative w-full overflow-hidden"
+          :class="asset.assetType === 'VIDEO'
+            ? 'aspect-video bg-black'
+            : ['aspect-[4/3]', inlineImageReady ? 'bg-white' : 'bg-thumb-rose']"
         >
           <img
             v-if="inlineImageSrc && inlineIsImage"
@@ -275,7 +269,7 @@ onMounted(async () => {
           <VideoPreview
             v-else-if="preview && inlineIsVideo && !previewOpen"
             :preview="preview"
-            class="absolute inset-0"
+            class="h-full"
             @refresh="loadPreview"
           />
 
