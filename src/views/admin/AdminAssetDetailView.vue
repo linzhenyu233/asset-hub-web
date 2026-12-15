@@ -28,13 +28,14 @@ const assetId = String(route.params.id)
 const previewOpen = ref(false)
 
 /**
- * 返回目标：列表页跳过来时带 back（含所在文件夹与页码），
+ * 返回目标：列表页跳过来时带 back（含所在文件夹、筛选与页码），
  * 直接打开详情页等没有 back 的情况回到素材管理根目录。
  */
 function backToList() {
   const back = String(route.query.back ?? '')
-  // 只接受站内素材页路径，避免被 query 带去任意外部地址
-  router.push(back.startsWith('/portal/assets') ? back : '/portal/assets')
+  // 只接受站内素材页路径：必须以 /portal/assets 开头，且排除反斜杠与协议相对地址（//host）
+  const safe = /^\/portal\/assets(\/|\?|$)/.test(back) && !back.includes('\\') && !back.startsWith('//')
+  router.push(safe ? back : '/portal/assets')
 }
 
 /** 管理员可预览草稿与已下架素材，ZIP 包仍需下载 */

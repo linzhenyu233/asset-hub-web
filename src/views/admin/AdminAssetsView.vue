@@ -46,18 +46,22 @@ const errorMessage = ref('')
 const actionId = ref('')
 
 const filters = reactive({
-  keyword: '',
-  /** 当前所在文件夹；空字符串表示根目录。从详情页返回时由 URL 参数还原 */
+  /** 从详情页返回时按 URL 参数还原筛选条件 */
+  keyword: String(route.query.keyword ?? ''),
+  /** 当前所在文件夹；空字符串表示根目录 */
   folderId: String(route.query.folder ?? ''),
-  assetType: '',
-  status: '',
+  assetType: String(route.query.assetType ?? ''),
+  status: String(route.query.status ?? ''),
 })
 
-/** 列表页的当前路径（含文件夹与页码），详情页用它作为返回目标 */
+/** 列表页当前路径（含文件夹、筛选与页码），详情页用它作为返回目标 */
 function currentListPath(): string {
   const base = allMode.value ? '/portal/assets/all' : '/portal/assets'
   const query = new URLSearchParams()
-  if (!allMode.value && filters.folderId) query.set('folder', filters.folderId)
+  if (filters.folderId) query.set('folder', filters.folderId)
+  if (filters.keyword.trim()) query.set('keyword', filters.keyword.trim())
+  if (filters.assetType) query.set('assetType', filters.assetType)
+  if (filters.status) query.set('status', filters.status)
   if (page.value > 1) query.set('page', String(page.value))
   const search = query.toString()
   return search ? `${base}?${search}` : base
