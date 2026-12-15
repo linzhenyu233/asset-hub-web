@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { adminAssetApi, assetApi } from '../../api'
 import { ApiError, resolveFileUrl, triggerDownload } from '../../api/client'
@@ -42,6 +42,20 @@ const inlineIsVideo = computed(() => preview.value?.mimeType.startsWith('video/'
 const inlineImageReady = ref(false)
 watch(inlineImageSrc, () => {
   inlineImageReady.value = false
+})
+
+/**
+ * 视频只在用户点播放时下载（preload="none" + 首帧当 poster），
+ * 离开详情页时主动断流，避免大视频继续占用同域连接拖慢返回后的列表请求。
+ */
+const inlineVideo = ref<HTMLVideoElement | null>(null)
+
+onBeforeUnmount(() => {
+  const video = inlineVideo.value
+  if (!video) return
+  video.pause()
+  video.removeAttribute('src')
+  video.load()
 })
 
 /** 员工端只可见已上架素材，管理端预览时用提示区分 */
@@ -180,11 +194,13 @@ onMounted(load)
               />
               <video
                 v-else-if="inlineSrc && inlineIsVideo"
+                ref="inlineVideo"
                 :src="inlineSrc"
+                :poster="inlineImageSrc || undefined"
                 class="absolute inset-0 w-full h-full object-contain bg-black"
                 controls
                 playsinline
-                preload="metadata"
+                preload="none"
               />
               <div v-else class="absolute inset-0 flex flex-col items-center justify-center gap-3 text-white/90">
                 <BaseIcon

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { adminAssetApi, folderApi } from '../../api'
 import { ApiError, resolveFileUrl } from '../../api/client'
@@ -58,6 +58,20 @@ const inlineIsVideo = computed(() => preview.value?.mimeType.startsWith('video/'
 const inlineImageReady = ref(false)
 watch(inlineImageSrc, () => {
   inlineImageReady.value = false
+})
+
+/**
+ * 视频只在用户点播放时下载：preload="none" + 首帧图当 poster。
+ * 离开详情页时主动断流，否则大视频会继续占用同域连接，返回列表的缩略图请求只能排队。
+ */
+const inlineVideo = ref<HTMLVideoElement | null>(null)
+
+onBeforeUnmount(() => {
+  const video = inlineVideo.value
+  if (!video) return
+  video.pause()
+  video.removeAttribute('src')
+  video.load()
 })
 
 const confirm = reactive({ open: false, action: 'publish' as 'publish' | 'offline', submitting: false })
@@ -274,11 +288,13 @@ onMounted(async () => {
 
           <video
             v-else-if="inlineSrc && inlineIsVideo"
+            ref="inlineVideo"
             :src="inlineSrc"
+            :poster="inlineImageSrc || undefined"
             class="absolute inset-0 w-full h-full object-contain bg-black"
             controls
             playsinline
-            preload="metadata"
+            preload="none"
           />
 
           <div v-else class="absolute inset-0 flex flex-col items-center justify-center gap-3 text-white/90">
