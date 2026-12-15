@@ -27,6 +27,16 @@ const errorMessage = ref('')
 const assetId = String(route.params.id)
 const previewOpen = ref(false)
 
+/**
+ * 返回目标：列表页跳过来时带 back（含所在文件夹与页码），
+ * 直接打开详情页等没有 back 的情况回到素材管理根目录。
+ */
+function backToList() {
+  const back = String(route.query.back ?? '')
+  // 只接受站内素材页路径，避免被 query 带去任意外部地址
+  router.push(back.startsWith('/portal/assets') ? back : '/portal/assets')
+}
+
 /** 管理员可预览草稿与已下架素材，ZIP 包仍需下载 */
 const canPreview = computed(() => asset.value !== null && asset.value.assetType !== 'ARCHIVE')
 
@@ -143,13 +153,13 @@ async function submitDelete() {
     await adminAssetApi.remove(asset.value.assetId)
     success('素材已删除')
     deleteState.open = false
-    router.push('/portal/assets')
+    backToList()
   } catch (error) {
     if (error instanceof ApiError && error.status === 409) {
       toastError(error.message || '素材已关联任务，请先下架而不删除')
     } else if (error instanceof ApiError && error.status === 404) {
       toastError('素材已不存在')
-      router.push('/portal/assets')
+      backToList()
     } else {
       toastError(error instanceof Error ? error.message : '删除失败，请重试')
     }
@@ -177,7 +187,7 @@ onMounted(async () => {
   <!-- 内容宽度由路由 meta.wide 经 AppShell 统一控制，这里不要再加 mx-auto max-w -->
   <div class="animate-fade-up">
     <div class="flex items-center justify-between gap-3 mb-5">
-      <button type="button" class="btn btn-secondary btn-sm" @click="router.push('/portal/assets')">
+      <button type="button" class="btn btn-secondary btn-sm" @click="backToList()">
         <BaseIcon name="arrow-left" :size="16" />
         返回素材管理
       </button>

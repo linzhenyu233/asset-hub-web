@@ -38,7 +38,8 @@ const allMode = computed(() => route.path === '/portal/assets/all')
 
 const items = ref<AdminAsset[]>([])
 const total = ref(0)
-const page = ref(1)
+/** 从详情页返回时按 URL 还原页码，避免回到第 1 页 */
+const page = ref(Math.max(1, Number(route.query.page) || 1))
 const pageSize = ref(15)
 const loading = ref(true)
 const errorMessage = ref('')
@@ -46,11 +47,25 @@ const actionId = ref('')
 
 const filters = reactive({
   keyword: '',
-  /** 当前所在文件夹；空字符串表示根目录 */
-  folderId: '',
+  /** 当前所在文件夹；空字符串表示根目录。从详情页返回时由 URL 参数还原 */
+  folderId: String(route.query.folder ?? ''),
   assetType: '',
   status: '',
 })
+
+/** 列表页的当前路径（含文件夹与页码），详情页用它作为返回目标 */
+function currentListPath(): string {
+  const base = allMode.value ? '/portal/assets/all' : '/portal/assets'
+  const query = new URLSearchParams()
+  if (!allMode.value && filters.folderId) query.set('folder', filters.folderId)
+  if (page.value > 1) query.set('page', String(page.value))
+  const search = query.toString()
+  return search ? `${base}?${search}` : base
+}
+
+function openDetail(assetId: string) {
+  router.push({ path: `/portal/assets/${assetId}`, query: { back: currentListPath() } })
+}
 
 const {
   thumbs,
@@ -1174,7 +1189,7 @@ onMounted(async () => {
                   <button
                     type="button"
                     class="btn-row"
-                    @click="router.push(`/portal/assets/${asset.assetId}`)"
+                    @click="openDetail(asset.assetId)"
                   >
                     详情
                   </button>
