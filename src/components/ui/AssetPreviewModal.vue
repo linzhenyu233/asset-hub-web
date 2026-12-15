@@ -6,6 +6,7 @@ import { previewImageUrl, useAssetPreview } from '../../composables/useAssetPrev
 import { formatBytes, formatDateTime } from '../../utils/format'
 import BaseIcon from './BaseIcon.vue'
 import BaseModal from './BaseModal.vue'
+import VideoPreview from './VideoPreview.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -24,9 +25,9 @@ const { preview: fetched, loading: fetching, errorMessage, load, reset } = useAs
   () => props.assetId,
 )
 
-const preview = computed(() => props.preview ?? fetched.value)
-const loading = computed(() => (props.preview ? false : fetching.value))
-/** 原图地址：只给「新窗口打开」和视频播放用 */
+const preview = computed(() => fetched.value ?? props.preview)
+const loading = fetching
+/** 原图地址用于「查看原图」。 */
 const src = computed(() => (preview.value ? resolveFileUrl(preview.value.url) : ''))
 /** 图片展示用压缩图（w=720），避免为看一眼拉整份原图 */
 const imageSrc = computed(() => previewImageUrl(preview.value))
@@ -46,12 +47,10 @@ function openRaw() {
 watch(
   () => [props.open, props.assetId],
   ([open]) => {
-    if (!open) {
-      reset()
-      return
-    }
-    if (!props.preview) load()
+    reset()
+    if (open && !props.preview) void load()
   },
+  { immediate: true },
 )
 </script>
 
@@ -80,13 +79,11 @@ watch(
         class="block w-full max-h-[62vh] object-contain mx-auto bg-white"
       />
 
-      <video
-        v-else-if="preview && isVideo"
-        :src="src"
-        class="block w-full max-h-[62vh] bg-black"
-        controls
-        playsinline
-        preload="metadata"
+      <VideoPreview
+        v-else-if="open && preview && isVideo"
+        :preview="preview"
+        class="max-h-[62vh]"
+        @refresh="load"
       />
 
       <div
@@ -105,7 +102,7 @@ watch(
     </div>
 
     <template #footer>
-      <button type="button" class="btn btn-secondary btn-sm" :disabled="!preview" @click="openRaw">
+      <button type="button" v-if="isImage" class="btn btn-secondary btn-sm" @click="openRaw">
         <BaseIcon name="external" :size="14" />
         查看原图
       </button>

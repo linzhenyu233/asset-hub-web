@@ -143,6 +143,8 @@ export interface PreviewResult {
    * 沿用同一票据与到期时间。列表缩略图优先用它，避免下载几 MB 原图。
    */
   thumbnailUrl?: string
+  videoPreviewUrl?: string
+  videoPreviewStatusUrl?: string
   expiresAt: string
   filename: string
   mimeType: string
