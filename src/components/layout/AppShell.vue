@@ -40,7 +40,6 @@ const adminNav: NavItem[] = [
   { to: '/portal/tasks', label: '任务管理', icon: 'clipboard' },
   { to: '/portal/download-logs', label: '下载记录', icon: 'download' },
   { to: '/portal/operation-logs', label: '操作日志', icon: 'list' },
-  { to: '/portal/guide-qrs', label: '导购二维码分发', icon: 'qr' },
   { to: '/portal/accounts', label: '账号管理', icon: 'users' },
 ]
 

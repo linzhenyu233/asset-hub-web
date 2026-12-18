@@ -12,7 +12,6 @@ const props = withDefaults(
 
 // 24×24 网格 · 1.75 描边 · 圆头端点 · 仅线性描边（DESIGN.md 2.6）
 const ICONS: Record<string, string> = {
-  qr: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h4m-7 4h2m5 0v.01"/>',
   dashboard:
     '<rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/>',
   image:

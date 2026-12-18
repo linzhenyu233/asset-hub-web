@@ -20,8 +20,6 @@ export default defineConfig(({ mode }) => {
       strictPort: true,
       host: true,
       proxy: {
-        // /ds 在站点根目录；API 代理目标若带 /go，这里也不带该前缀。
-        '^/ds(?:$|\\?|/image/)': { target: new URL(target).origin, changeOrigin: true },
         '/api': {
           target,
           changeOrigin: true,

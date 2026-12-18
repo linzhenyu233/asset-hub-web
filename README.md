@@ -151,9 +151,3 @@ scripts/
 - **压缩包（v3.1.0）**：ZIP / RAR / 7Z / TAR / GZ（`.tar.gz`、`.tgz`、单文件 `.gz`）；上传前按文件头识别真实类型，浏览器给的 `application/x-rar-compressed` 等别名会归一成规范 MIME
 - **四态**：所有数据页均覆盖 Loading（骨架）/ Empty / Error（可重试）/ 权限受限
 - **契约检查**：`node scripts/contract-check.mjs`，对账 `docs/openapi.json` 与前端调用点（路径/方法、query 参数、请求体字段、页面枚举值），发现问题退出码为 1
-
-## 导购二维码分发
-
-从管理菜单进入「导购二维码分发」（`/portal/guide-qrs`），可上传并预览企微原图、修改图片显示名称、启停、删除和复制固定分享链接。上传只需选择文件，默认以图片文件名显示；改名不影响原图和分享链接。演示模式只模拟管理操作，不对外生成链接。正式使用需先发布支持该功能的 Go 后端并完成数据库迁移。
-
-本地开发时显示 `/ds`，部署后显示「当前站点地址 + `/ds`」，例如 `https://dssczt.shininghouse.vip/ds`。复制按钮始终复制当前站点下的完整链接，无需配置分享域名。本地 Vite 将 `/ds` 和 `/ds/image/{id}` 转发到 `VITE_PROXY_TARGET` 所在站点的根路径（不拼接 `/go`）；正式部署需在同一站点配置这两条路径转发到 Go。
