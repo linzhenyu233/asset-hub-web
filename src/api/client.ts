@@ -64,6 +64,7 @@ export interface RequestOptions {
   headers?: Record<string, string>
   /** 默认 true，携带 assethub_session Cookie */
   credentials?: RequestCredentials
+  responseType?: 'blob'
 }
 
 export function buildQuery(query?: Record<string, QueryValue>): string {
@@ -162,6 +163,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   if (res.status === 204) return undefined as T
 
   if (!res.ok) throw await parseError(res)
+  if (options.responseType === 'blob') return (await res.blob()) as T
 
   const contentType = res.headers.get('content-type') || ''
   if (contentType.includes('application/json')) return (await res.json()) as T

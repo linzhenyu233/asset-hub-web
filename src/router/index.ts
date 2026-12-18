@@ -54,6 +54,12 @@ const router = createRouter({
           meta: { title: '素材入库', role: 'ADMIN', wide: true },
         },
         {
+          path: 'portal/guide-qrs',
+          name: 'admin-guide-qrs',
+          component: () => import('../views/admin/AdminGuideQRsView.vue'),
+          meta: { title: '导购二维码分发', role: 'ADMIN', wide: true },
+        },
+        {
           path: 'portal/tasks',
           name: 'admin-tasks',
           component: () => import('../views/admin/AdminTasksView.vue'),
